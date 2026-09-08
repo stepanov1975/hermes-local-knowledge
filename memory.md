@@ -11,6 +11,14 @@ Durable product, ranking, privacy, and state rationale for `hermes-local-knowled
 - Stable boundaries are the `hermes_local_knowledge.plugin` entry point and `register`, the five documented tools/four hooks, the documented CLI/config behavior, and the eight names in `indexer.__all__`.
 - Model-facing native tool payloads are deliberately thinner than service/CLI data: routine calls expose only actionable routing and improvement evidence, while rich diagnostics stay in local telemetry and operator surfaces.
 
+## Verified-routing shadow boundary
+
+- Shadow capture/investigation is a separate, explicitly opt-in lane, off by default. It does not alter ranking, tool responses, feedback or index publication. Exact normalized task/query recurrence is not semantic equivalence.
+- Unlike structural OKF packets, shadow work retains bounded task text and sends selected operational Markdown evidence to the configured host model provider. Generated state stays private; independent AI verification is not a human label or execution permission.
+- Hook context propagation must match the actual host: pre-LLM hooks can run in copied worker-thread contexts. Exact profile/session/task/turn joins use a bounded locked map plus post-tool telemetry receipts, not a ContextVar written by a preceding hook.
+- Shadow state includes profile and source-root identity even with shared telemetry state. Model calls are recorded before dispatch; interrupted calls are ambiguous and not automatically replayed. Hash/locator/age checks govern private reuse observations, never operational safety.
+- Worker configuration must round-trip the host's serialized YAML, including indentless block lists. Request timeout is not a hard process deadline when the host retries or falls back.
+
 ## Ownership
 
 - `config.py` resolves all configuration and aliases.

@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.0] - 2026-09-08
+
+### Added
+
+- Opt-in verified-routing shadow capture with exact task attribution, bounded private recurrence state, and a detached source-investigation/independent-verification worker using host-owned model access.
+- Source identity/hash and age checks for shadow reuse, durable work ownership and interrupted-call handling, and operator `routing-report` / `routing-worker` commands.
+- Explicit storage/provider-disclosure documentation and isolated lifecycle coverage. Shadow mode is off by default and never changes live search results or promotes generated routes.
+
+### Fixed
+
+- Read indentless YAML lists emitted by host configuration saves in explicit-profile workers instead of silently discarding the configuration section.
+
+[0.5.0]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.4.20...v0.5.0
+
 ## [0.4.20] - 2026-09-08
 
 ### Fixed

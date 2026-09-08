@@ -180,6 +180,12 @@ Each invocation follows Hermes' context-local active profile, including hosts th
 
 When `source_root` is omitted, runtime skills, cron jobs, and MCP configuration are still indexed from `$HERMES_HOME`, but arbitrary root-level Markdown is not included by default. Generated state belongs outside a source repository and must not be committed.
 
+## Verified-routing shadow mode (off by default)
+
+An optional shadow lane captures task-linked searches, investigates current Markdown sources with a bounded detached worker, independently verifies proposed routes, and records whether later requests could reuse them. **Search results never change.** This is exact normalized task/query matching, not semantic paraphrase routing.
+
+Enabling it retains bounded private task text and sends task/source evidence to the configured model provider; it incurs additional model calls. It is independent of OKF and implicit feedback. See [configuration, lifecycle, cost, limitations and operator commands](docs/verified-routing-shadow.md) before opting in. Neither installation nor upgrade enables it.
+
 ## CLI
 
 The primary standalone entry point is:
