@@ -182,9 +182,9 @@ When `source_root` is omitted, runtime skills, cron jobs, and MCP configuration 
 
 ## Verified-routing shadow mode (off by default)
 
-An optional shadow lane captures task-linked searches, investigates current Markdown sources with a bounded detached worker, independently verifies proposed routes, and records whether later requests could reuse them. **Search results never change.** This is exact normalized task/query matching, not semantic paraphrase routing.
+An optional shadow lane captures task-linked searches with separate immediate lookup intent, investigates current Markdown sources, and verifies useful evidence coverage against the complete baseline. **Search results never change.** Exact recurrence has a cheap freshness/contract gate; a bounded detached-worker applicability check can label paraphrases or changed answer quantities as asynchronous **would-reuse** when the same sources cover them. Lexical shortlisting is not the semantic verdict, and neither path demonstrates savings.
 
-Enabling it retains bounded private task text and sends task/source evidence to the configured model provider; it incurs additional model calls. It is independent of OKF and implicit feedback. See [configuration, lifecycle, cost, limitations and operator commands](docs/verified-routing-shadow.md) before opting in. Neither installation nor upgrade enables it.
+Native `knowledge_search` accepts optional bounded `lookup` fields (`intent`, `target`, `operation`, `context`), explicitly assistant-supplied rather than authority or execution permission. No transcript window is captured. Enabling shadow mode retains bounded private task/lookup text and sends task/source evidence to the configured model provider; it incurs additional model calls. It is independent of OKF and implicit feedback. See [configuration, lifecycle, cost, limitations and operator commands](docs/verified-routing-shadow.md) before opting in. Neither installation nor upgrade enables it.
 
 ## CLI
 

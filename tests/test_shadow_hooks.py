@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from hermes_local_knowledge import cli, implicit, plugin, shadow, shadow_hooks
+from hermes_local_knowledge import cli, implicit, index, plugin, shadow, shadow_hooks
 from hermes_local_knowledge.config import Config, VerifiedRoutingSettings, resolve_config
 
 IDENTITY = {"session_id": "session", "task_id": "task", "turn_id": "turn"}
@@ -82,6 +82,39 @@ def post(result: str, **kwargs: Any) -> None:
     })
 
 
+def test_explicit_lookup_capture_keeps_full_page_results_and_no_later_context(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for n in range(30):
+        (cfg.source_root / "docs" / f"atlas-restore-{n}.md").write_text(
+            f"# Atlas restore reference {n}\nAtlas restore evidence for the primary server.\n")
+    index.build_index(cfg.source_root, cfg.state_dir, cfg.hermes_home, cfg.index_settings)
+    calls: list[str] = []
+    monkeypatch.setattr(shadow, "_call", lambda *a, **k: calls.append("inline inference"))
+    bind(user_message="Continue", conversation_history=[{"role": "user", "content": "HISTORY CANARY"}])
+    args = {"query": QUERY, "limit": 30}
+    original = json.loads(plugin._handle_search(args, session_id="session", task_id="task"))
+    lookup = {"intent": "Locate Atlas primary restore evidence", "target": "Atlas primary",
+              "operation": "locate restore documents", "context": "Pre-search assistant retrieval target, not authorization."}
+    enriched = plugin._handle_search({**args, "lookup": lookup}, session_id="session", task_id="task")
+    payload = json.loads(enriched)
+    assert {k: v for k, v in payload.items() if k != "usage_event_id"} == {
+        k: v for k, v in original.items() if k != "usage_event_id"}
+    assert not shadow._path(cfg).exists()
+    post(enriched, args={**args, "lookup": lookup})
+    bind(user_message="LATER USER CONTEXT", conversation_history=[{"role": "tool", "content": "TOOL CANARY"}])
+    with shadow._connect(cfg) as conn:
+        row = dict(conn.execute("SELECT * FROM cases").fetchone())
+    assert row["user_request"] == "Continue"
+    assert len(json.loads(row["baseline_ids"])) == 30
+    assert json.loads(row["baseline_ids"]) == [item["id"] for item in payload["results"]]
+    packet = json.loads(row["lookup_context"])
+    assert packet["lookup"]["fields"] == lookup
+    assert packet["lookup"]["provenance"] == "assistant_supplied_not_authority"
+    assert not any(canary in str(row) for canary in ("HISTORY CANARY", "LATER USER CONTEXT", "TOOL CANARY"))
+    assert calls == [] and row["calls"] == 0
+
+
 def test_off_has_no_request_state_files_or_launch(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
     off = replace(cfg, verified_routing=VerifiedRoutingSettings())
     monkeypatch.setattr(shadow_hooks, "resolve_config", lambda: off)
@@ -112,7 +145,7 @@ def test_threaded_receipt_join_preserves_exact_request_and_baseline(
     post(result)  # At-least-once hook delivery must not become recurrence evidence.
     assert observed == [{
         **IDENTITY, "user_request": REQUEST, "query": QUERY, "artifact_type": "",
-        "baseline_ids": [row["id"] for row in payload["results"]],
+        "baseline_ids": [row["id"] for row in payload["results"]], "lookup": None,
     }]
     assert "DO NOT CAPTURE HISTORY" not in repr(observed)
     assert "shadow" not in result and "user_request" not in result

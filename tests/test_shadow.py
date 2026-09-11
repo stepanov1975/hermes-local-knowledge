@@ -67,12 +67,16 @@ class Model:
         packet = json.loads(kwargs["input"][0]["text"])
         assert kwargs["json_mode"] is True
         assert 0 < kwargs["timeout"] <= 300
-        assert kwargs["max_tokens"] == 1800
+        assert kwargs["max_tokens"] == (1800 if kwargs["purpose"].endswith("investigator") else 4000)
         assert "json_schema" not in kwargs
         if kwargs["purpose"].endswith("verifier"):
             answer = {"verdict": "verified", "route_ids": packet["proposal"]["route_ids"],
                       "near_miss_id": packet["near_miss_id"], "task_supported": True,
-                      "near_miss_rejected": True, "citations": [citation(s) for s in packet["sources"]]}
+                      "near_miss_rejected": True, "lookup_supported": True,
+                      "baseline_review": [{"id": i, "disposition": "not_useful", "covered_by": [],
+                                           "reason": "Backup procedure does not address restarting Quartz."}
+                                          for i in packet["baseline_ids"]],
+                      "citations": [citation(s) for s in packet["sources"]]}
         elif not packet["sources"]:
             answer = {"action": "read", "ids": [next(row["id"] for row in packet["candidates"]
                                                        if "restart" in row["id"])]}

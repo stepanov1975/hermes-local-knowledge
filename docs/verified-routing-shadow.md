@@ -13,62 +13,137 @@ local_knowledge:
   verified_routing:
     mode: shadow  # default: off; no promotion mode exists
     max_cases_per_worker: 1  # range 1–2
-    max_model_calls_per_case: 12  # range 4–24, investigator + verifier combined
+    max_model_calls_per_case: 12  # range 4–24, applicability + investigator + verifier combined
     max_worker_seconds: 300  # range 30–1200
     max_age_days: 30  # range 1–90
 ```
 
 An invalid mode resolves to `off`. Off means this feature does not retain requests,
 create its database/log, launch workers, or call a model. Other existing plugin
-features remain controlled by their own settings.
+features remain controlled by their own settings. Installation and upgrade do not enable it.
 
 **Private data:** opting in retains bounded original user-request text separately
-from the model-generated search query, exact attribution, baseline artifact IDs,
-recurrence counters, source identity/hash/citation evidence, and investigation
-outcomes in local state. The queue is capped at 500 cases; once full, new cases
-are skipped rather than silently evicting evidence. State is namespaced by resolved
-profile home and source root even if profiles share a `state_dir`. This is not the structural-only tool-OKF queue. No full
-conversation histories, tool outputs, credentials, or private evaluation labels
-are intentionally captured. Nothing generated here is added to the search index
-or published. Keep state outside version control.
+from the model-generated search query and optional immediate-lookup fields, exact
+attribution, the complete ordered baseline IDs (up to the native search maximum of
+30), a fingerprint of their indexed routing metadata, recurrence counters, current
+source identity/hash/citation evidence, baseline-coverage judgments, and outcomes.
+The queue is capped at 500 cases; once full, new cases are skipped rather than
+silently evicting evidence. State is namespaced by resolved profile home and source
+root even if profiles share a `state_dir`. This is not the structural-only tool-OKF
+queue. No conversation histories, assistant/tool transcripts, raw tool outputs,
+credentials, or private evaluation labels are intentionally captured. Nothing
+here is indexed or published. Keep state outside version control.
 
-**Provider disclosure:** the worker sends captured task text and selected current
-operational Markdown source content to the profile's configured Hermes model
-provider. This is additional model usage. It is not local-only inference unless
-your configured provider is local. Bounded task text can still contain sensitive
-information: this is not a general-purpose secret redactor. Do not opt in for
-conversations or operational source trees that must not reach that provider.
+**Provider disclosure:** the detached worker sends this pre-search packet, a bounded
+shortlist of prior packets when checking reuse, and selected current operational
+Markdown source content to the profile's configured Hermes model provider. This
+consumes additional model tokens; it is not local-only inference unless that
+provider is local. Bounded text can still contain sensitive information: this is
+not a general-purpose secret redactor. Do not opt in for conversations or source
+trees that must not reach that provider. Search tool responses and ordering are
+unchanged; only the optional input schema has grown.
 
-## Lifecycle
+## Immediate lookup and context provenance
 
-1. The pre-LLM hook temporarily binds original request text to the exact profile,
-   session, task, and turn. A bounded cross-thread map supports current Hermes
-   hosts whose hooks execute in copied contexts.
-2. A successful native `knowledge_search` post-tool event supplies exact IDs and
-   its usage event. Capture checks those against the recorded baseline. Missing
-   attribution or task context means abstention; the search response is untouched.
-3. End-of-turn marks captured work ready. Session teardown does only a short work
-   check and detached launch; it does not wait for model work.
-4. One worker claims a bounded batch and uses Hermes' supported LLM interface for
-   read-only source investigation and a fresh independent verification context.
-   It can search beyond the original shortlist, but cannot execute operational
-   tools or edit source files. Unsupported sources and insufficient evidence
-   remain unresolved.
-5. Later identical normalized task/query/filter combinations record whether a
-   fresh verified route **would** be reusable. The caller still receives ordinary
-   results. Changed/missing source identities or hashes and expired verification
-   yield a shadow fallback and can request refresh after turn completion.
+Native `knowledge_search` accepts an optional `lookup` object. Each supplied field
+must be a nonempty string within its character bound; unknown fields, wrong types,
+and oversized values abstain from shadow capture, not truncate silently. Ordinary
+search still works independently of these fields.
 
-The model-call limit bounds plugin invocations. The time budget prevents starting
-further calls after its deadline and supplies request timeouts, but host/provider
-retry and fallback policy can extend actual elapsed time and token use. Late work
-cannot publish after losing its lease. Interrupted in-flight work must remain
-explicitly ambiguous rather than being automatically charged again indefinitely.
+| Field | Maximum characters | Meaning |
+| --- | ---: | --- |
+| `intent` | 600 | What this lookup must find now, separately from the parent task |
+| `target` | 200 | Host/service/source-applicability target |
+| `operation` | 200 | Information need, such as inventory or locating a tracker |
+| `context` | 1000 | Concise pre-search constraints/facts and their stated origin |
 
-No daemon or cron job is installed. Work not reached by one bounded batch waits
-for a later eligible teardown or a manual worker invocation. Ending a turn and
-tearing down the conversation are different host events; a long-running chat
-may not automatically run a worker after every user message.
+For example, a broad maintenance request can legitimately lead to:
+
+```json
+{
+  "query": "Atlas inventory maintenance tracker",
+  "lookup": {
+    "intent": "Locate host inventory and current maintenance progress sources",
+    "target": "Atlas",
+    "operation": "inventory and progress lookup",
+    "context": "Assistant-selected retrieval target for the maintenance investigation; live status not verified."
+  }
+}
+```
+
+The host's bounded `pre_llm_call.user_message` remains `user_request`, labeled
+`host_pre_llm_user_message`. The separate `lookup_context.lookup.fields` object is
+labeled `assistant_supplied_not_authority`, with timing `search_arguments_pre_result`.
+No `conversation_history` window is captured. These are provenance labels, not
+trust upgrades: a clear assistant target is sufficient to route read-only documents,
+including when the current user message is a terse continuation with explicit
+lookup intent. It is not proof of environment state, user facts, or execution
+permission. Missing task arguments or authorization for a later operation are not
+reasons to reject an otherwise applicable document. Actual ambiguity/conflicting
+constraints that change source coverage are reasons to abstain.
+
+When fields are absent, the query is the immediate-lookup hint; the original
+request remains separate scope/context. A generic/terse request with no adequate
+explicit intent still abstains. Do not put secrets, transcript excerpts or copied
+tool output into these fields. They describe already available pre-search context;
+no later user clarification or tool evidence is added to a captured case.
+
+## Lifecycle and verification contract 2
+
+1. The pre-LLM hook binds request text to exact profile/session/task/turn identity.
+   A bounded cross-thread map supports Hermes hooks running in copied contexts.
+2. Successful native `knowledge_search` capture joins the exact usage receipt and
+   its unassisted baseline. It retains the whole returned page, not a 12-item prefix.
+   Missing attribution/context abstains; no model call occurs on this path.
+3. End-of-turn marks work ready. Teardown performs only a short work check and
+   detached launch; it does not wait for model work.
+4. The worker considers at most three lexically/shared-source shortlisted routes
+   from the latest 100 same-profile/root/filter `ai_verified` cases. Shortlisting
+   is **candidate generation, never a semantic verdict**. Eligible candidates need
+   contract 2, unexpired verification and unchanged readable source dependencies.
+   If candidates fit the evidence bounds, one applicability call compares current
+   sources and the same captured task/context/baseline packet used by acquisition.
+5. Applicable prior sources produce an asynchronous `would_reuse` case with
+   `ai_applicable` provenance and a `would_reuse_semantic` counter, not a new
+   `ai_verified` acquisition. Paraphrases, different parent tasks, and changed
+   requested answer quantities may qualify when the same sources cover the lookup.
+   Different hosts/operations do not qualify when coverage differs. Applicability
+   retains the original verification age and does not seed further semantic chains.
+6. Rejection/no candidate falls through to ordinary bounded source investigation
+   and a fresh independent verifier. Acquisition has its own source/search budget;
+   old candidate reads cannot starve it. The applicability call still counts toward
+   the unchanged overall case model-call budget. The worker can search outside the
+   original shortlist, but cannot execute operational tools or edit sources.
+7. Both verifier and applicability must review **every** baseline ID. Useful items
+   must be retained or demonstrably covered by read/cited equivalent sources.
+   Losing a useful tracker, substituting a generic workflow for inventory facts,
+   missing review entries, or potentially useful unread evidence vetoes acceptance.
+   Clearly irrelevant metadata can justify `not_useful` without a full source read;
+   this is not a claim that all 30 artifacts were read. `unknown` always vetoes.
+8. Identical normalized request/query/filter plus the same lookup packet, ordered
+   baseline and current metadata fingerprint may take the cheap exact path using
+   the new contract and existing source identity/hash/age gate. No model runs
+   inline. Changed baselines/context or old contracts cannot bypass coverage checks.
+   A changed baseline fingerprint during worker processing also blocks publication.
+
+Contract 2 adds one optional queue column (`lookup_context`, default `{}`), migrated
+on a normal shadow write. Reports are read-only and do not migrate. Older stored
+`ai_verified` outcomes remain historical evidence but cannot be reused by this
+contract; legacy queued cases without the packet close unresolved without inference.
+New exact observations can acquire a contract-2 case. There is no bulk rewrite.
+
+Each evidence phase remains capped at six searches, 32 candidate metadata records,
+eight whole readable sources, 24 KB per source and 96 KB aggregate source text.
+The applicability phase may read baseline items only while they fit; unread items
+remain explicit metadata/refusals. Investigator responses request at most 1,800
+output tokens; verifier/applicability responses request at most 4,000 to accommodate
+complete baseline reviews. These are output limits, not total token budgets.
+The overall invocation/time limits include all stages, but host/provider retry and
+fallback policy can extend elapsed time and token use. Late work cannot publish
+after losing its lease. Interrupted calls remain explicitly ambiguous rather than
+being automatically retried. No daemon or cron job is installed. Pending work not
+reached by one batch waits for a later eligible teardown/manual invocation; a
+long-running chat may not launch after every user message.
 
 ## Operator commands
 
@@ -77,35 +152,29 @@ hermes local-knowledge routing-report --hermes-home /path/to/profile --json
 hermes local-knowledge routing-worker --hermes-home /path/to/profile
 ```
 
-The worker command uses host-owned model access and only operates in shadow mode.
-It is not a standalone inference client. The standalone Python CLI also supports
-`routing-report`. Reports expose counters and statuses, not request/source prose
-by default. Inspect private state locally when adjudicating an individual case.
-
-Disabling `mode` stops new capture and launches. It does not delete evidence or
-kill an already running process. Avoid changing configuration during validation;
-wait for the bounded worker to exit before treating the test snapshot as frozen.
+The worker uses host-owned model access and only operates in shadow mode; it is not
+a standalone inference client. The standalone Python CLI also supports
+`routing-report`. Reports expose counters/statuses, not request/source prose by
+default. Disabling the mode stops new capture/launches but does not delete evidence
+or kill an existing worker. Wait for bounded work to exit before freezing a snapshot.
 
 ## What this does not prove
 
-Capture requires the in-process host lifecycle to supply exact pre-LLM and
-post-tool identifiers. Stateless tool calls, subprocess/remote MCP calls and
-alternate runtimes that omit either hook remain unattributed and are skipped.
-This does not establish support for every Hermes execution path. Missing context
-or a mismatched host receipt is skipped before durable capture; those adapter-level
-abstentions are not counted in `routing-report`. An empty report alone does not
-prove that capture hooks ran successfully.
+- Capture requires the host's exact pre-LLM/post-tool identities. Stateless calls,
+  remote MCP calls, or hosts missing either hook abstain. Adapter abstentions are
+  not counted by `routing-report`; an empty report does not prove hooks ran.
+- Lexical/shared-source candidate generation can miss paraphrases with no overlap
+  and viable routes outside its bounded window; source limits can force abstention.
+- AI baseline relevance/equivalence and applicability judgments can be wrong.
+  Scripted regression tests establish contract mechanics, not semantic efficacy.
+- `ai_verified` and `ai_applicable` are not human gold labels, execution permission,
+  proof of live environment facts, or proof the operational task succeeded.
+- Unchanged hashes can belong to superseded documents. Existing all-read-source
+  freshness dependencies (including near misses) can also invalidate useful routes.
+- Exact `would_reuse` observations and asynchronous `would_reuse_semantic` outcomes
+  are distinct evidence. Neither is a claim of savings or improved normal search;
+  ordinary searches still run and all acquisition/applicability spend is real.
 
-- Exact normalization preserves punctuation, ordering, and task distinctions.
-  It is **not semantic paraphrase deduplication**.
-- `ai_verified` records provenance, not a human gold label or permission to act.
-- Opening a source is not evidence that the operational task succeeded.
-- Unchanged hashes can still belong to superseded documents; age-based refresh
-  reduces that risk but does not establish current external system state.
-- A `would_reuse` counter demonstrates recurrence and freshness, not better search
-  quality or saved production tokens. This mode does not skip ordinary searches.
-
-Start with an isolated profile and synthetic operational sources. Inspect capture,
-completion, recurrence, source drift and cost evidence before proposing any live
-promotion integration. Installation, enabling shadow mode, and restarting a
-running gateway are separate operator steps.
+Start with an isolated profile and synthetic operational sources. Inspect captures,
+coverage, completion, drift, recurrence and cost before proposing live promotion.
+Installation, enablement and gateway restart remain separate operator decisions.

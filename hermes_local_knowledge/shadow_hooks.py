@@ -171,6 +171,7 @@ def on_post_tool_call(**kwargs: Any) -> None:
         shadow.observe(
             cfg, user_request=bound.text, query=query, artifact_type=artifact_type or "",
             session_id=key[3], task_id=key[4], turn_id=key[5], baseline_ids=baseline_ids,
+            lookup=args.get("lookup"),
         )
     except Exception:
         # Exceptions may include private task/source text; never log their value.

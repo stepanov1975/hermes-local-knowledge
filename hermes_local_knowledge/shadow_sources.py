@@ -81,6 +81,7 @@ class Evidence:
         self.candidates: dict[str, dict[str, Any]] = {}
         self.sources: dict[str, dict[str, Any]] = {}
         self.searches = 0
+        self.search_history: list[dict[str, Any]] = []
         self.bytes_read = 0
         self.refusals: dict[str, str] = {}
 
@@ -88,6 +89,7 @@ class Evidence:
         if self.searches >= 6 or not query.strip() or len(query) > 600:
             raise ValueError("search_budget")
         self.searches += 1
+        before = set(self.candidates)
         rows = index.search_index(_db(self.cfg), query, limit=12,
                                   artifact_type=self.artifact_type or None)
         for row in rows:
@@ -97,6 +99,25 @@ class Evidence:
                 break
             self.candidates[row["id"]] = {key: str(row.get(key, ""))[:600]
                                           for key in ("id", "type", "title", "path", "summary")}
+        self.search_history.append({"query": query,
+                                    "new_candidate_ids": sorted(set(self.candidates) - before)})
+
+    def include(self, ids: list[str]) -> None:
+        """Resolve captured baseline/stored-route IDs, without another lexical search."""
+        for artifact_id in ids:
+            if artifact_id in self.candidates:
+                continue
+            if len(self.candidates) >= MAX_CANDIDATES:
+                raise ValueError("candidate_budget")
+            row = index.get_artifact(_db(self.cfg), artifact_id)
+            if row is None:
+                self.refusals[artifact_id] = "missing_source"
+                continue
+            if self.artifact_type and row.get("type") != self.artifact_type:
+                self.refusals[artifact_id] = "artifact_type_mismatch"
+                continue
+            self.candidates[artifact_id] = {key: str(row.get(key, ""))[:600]
+                                            for key in ("id", "type", "title", "path", "summary")}
 
     def read(self, artifact_id: str, *, refresh: bool = False) -> dict[str, Any]:
         if artifact_id not in self.candidates:
@@ -118,7 +139,8 @@ class Evidence:
         return source
 
     def packet(self) -> dict[str, Any]:
-        return {"candidates": list(self.candidates.values()), "read_refusals": self.refusals, "sources": [
+        return {"search_history": self.search_history,
+                "candidates": list(self.candidates.values()), "read_refusals": self.refusals, "sources": [
             {**identity(source), "lines": [f"{i}: {line}" for i, line in
              enumerate(source["text"].splitlines(), 1)]}
             for source in self.sources.values()]}

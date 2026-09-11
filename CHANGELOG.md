@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.1] - 2026-09-11
+
+### Changed
+
+- Added optional bounded immediate-lookup fields to native search, retaining the original user request separately and labeling lookup context as assistant-supplied, not authority or execution permission. No transcript window is captured.
+- Versioned shadow verification to require complete baseline-page useful-evidence coverage, including direct inventories and supporting trackers. Exact reuse now binds the lookup context, ordered baseline and current indexed-metadata fingerprint; legacy verifications cannot bypass the new gate.
+- Added one bounded detached-worker source-applicability check before acquisition. Paraphrases and changed answer quantities may produce asynchronous `would_reuse` evidence when the same current sources cover them, without changing normal results or claiming savings. Rejected candidates cannot exhaust acquisition's evidence allowance.
+- Exposed bounded attempted-search history to the investigator, including searches admitting no new candidates, so it can abstain instead of repeatedly searching the same insufficient sources.
+- Documented privacy, source/output-token limits, additive queue migration and synthetic-test limitations; shadow remains off by default with no interactive model calls.
+
+[0.5.1]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.5.0...v0.5.1
+
 ## [0.5.0] - 2026-09-08
 
 ### Added
