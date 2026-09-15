@@ -19,6 +19,7 @@ Durable product, ranking, privacy, and state rationale for `hermes-local-knowled
 - Hook context propagation must match the actual host: pre-LLM hooks can run in copied worker-thread contexts. Exact profile/session/task/turn joins use a bounded locked map plus post-tool telemetry receipts, not a ContextVar written by a preceding hook.
 - Shadow state includes profile and source-root identity even with shared telemetry state. Model calls are recorded before dispatch; interrupted calls are ambiguous and not automatically replayed. Hash/locator/age checks govern private reuse observations, never operational safety.
 - Worker configuration must round-trip the host's serialized YAML, including indentless block lists. Request timeout is not a hard process deadline when the host retries or falls back.
+- Turn-end readiness wakes a finite detached shadow supervisor, with teardown fallback. Its separate namespace-local SQLite lock coalesces duplicate wakes without holding queue transactions; its 900-second/16-child allowance never replenishes. Child budgets/fencing and ambiguous-call closure remain unchanged. Only a surviving supervisor recovers child interruptions; supervisor death, reboot, or exhaustion requires a later external wake. No permanent scheduler or recursive chain is installed.
 
 ## Ownership
 

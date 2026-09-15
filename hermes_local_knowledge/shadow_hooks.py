@@ -196,18 +196,18 @@ def on_session_end(**kwargs: Any) -> None:
         from . import shadow
 
         shadow.finish_session(cfg, session_id)
+        _wake_supervisor(cfg)
     except Exception:
         logger.debug("Shadow session closure skipped")
 
 
 def _spawn_worker(cfg: Config) -> bool:
-    env = os.environ.copy()
-    env[SHADOW_WORKER_ENV] = "1"
-    env[OKF_WORKER_ENV] = "1"
-    env["HERMES_HOME"] = str(cfg.hermes_home)
+    from .shadow_supervisor import worker_env
+
+    env = worker_env(cfg)
     process = subprocess.Popen(
-        [sys.executable, "-m", "hermes_cli.main", "local-knowledge", "routing-worker",
-         "--hermes-home", str(cfg.hermes_home)],
+        [sys.executable, "-m", "hermes_cli.main", "local-knowledge", "routing-supervisor",
+         "--hermes-home", str(cfg.hermes_home), "--wake-ns", str(time.time_ns())],
         cwd=str(cfg.hermes_home),
         env=env,
         stdin=subprocess.DEVNULL,
@@ -225,6 +225,12 @@ def _spawn_worker(cfg: Config) -> bool:
     return True
 
 
+def _wake_supervisor(cfg: Config) -> bool:
+    from .shadow_supervisor import work_delay
+
+    return _spawn_worker(cfg) if work_delay(cfg) is not None else False
+
+
 def on_session_finalize(**kwargs: Any) -> bool:
     """Read-only ready-work check plus detached launch; never run inference here."""
     try:
@@ -234,9 +240,7 @@ def on_session_finalize(**kwargs: Any) -> bool:
         if cfg.verified_routing.mode != "shadow":
             _clear_profile(cfg)
             return False
-        from . import shadow
-
-        return _spawn_worker(cfg) if shadow.has_work(cfg) else False
+        return _wake_supervisor(cfg)
     except Exception:
         logger.debug("Shadow worker launch skipped")
         return False

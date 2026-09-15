@@ -338,12 +338,24 @@ def setup_hermes_cli(parser: argparse.ArgumentParser) -> None:
         "routing-worker", help="run one bounded private routing shadow batch (host LLM required)",
     )
     routing_worker.add_argument("--hermes-home", type=Path, default=None, help="Hermes home directory")
+    supervisor = subparsers.add_parser(
+        "routing-supervisor", help="host-internal finite shadow batch supervisor",
+    )
+    supervisor.add_argument("--hermes-home", type=Path, default=None)
+    supervisor.add_argument("--wake-ns", type=int, default=None, help=argparse.SUPPRESS)
     _add_routing_report_parser(subparsers)
 
 
 def handle_hermes_cli(args: argparse.Namespace, *, llm: Any = None) -> int:
     """Dispatch the Hermes-native CLI adapter through the standalone CLI."""
     command = str(args.local_knowledge_command)
+    if command == "routing-supervisor":
+        from .shadow_supervisor import run_supervisor
+
+        status = run_supervisor(hermes_home=args.hermes_home, wake_ns=args.wake_ns)
+        if status:
+            raise SystemExit(status)
+        return status
     if command == "routing-worker":
         from . import shadow
 

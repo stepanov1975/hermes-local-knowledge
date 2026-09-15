@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.2] - 2026-09-15
+
+### Fixed
+
+- Wake opt-in shadow processing after each eligible turn, retaining teardown as a fallback; no model work runs inline.
+- Progress beyond one batch, including cheap legacy rejections, through a finite detached supervisor capped at 15 minutes and 16 child launches. Independent cross-process coordination prevents duplicate wakes from multiplying the allowance.
+- Recover interrupted child claims after lease expiry without another message while the supervisor survives, preserving ambiguous-call closure and fencing. Supervisor death, reboot and exhausted allowances still require a later eligible wake or manual invocation; no cron or daemon is installed.
+
+[0.5.2]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.5.1...v0.5.2
+
 ## [0.5.1] - 2026-09-11
 
 ### Changed

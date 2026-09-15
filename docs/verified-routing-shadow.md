@@ -95,8 +95,10 @@ no later user clarification or tool evidence is added to a captured case.
 2. Successful native `knowledge_search` capture joins the exact usage receipt and
    its unassisted baseline. It retains the whole returned page, not a 12-item prefix.
    Missing attribution/context abstains; no model call occurs on this path.
-3. End-of-turn marks work ready. Teardown performs only a short work check and
-   detached launch; it does not wait for model work.
+3. End-of-turn marks work ready, then performs a short read-only work check and
+   wakes a detached finite supervisor. Teardown retains the same wake as a fallback.
+   Neither hook waits for model work or performs inference. The supervisor starts
+   separate host workers, each retaining the configured batch/case limits.
 4. The worker considers at most three lexically/shared-source shortlisted routes
    from the latest 100 same-profile/root/filter `ai_verified` cases. Shortlisting
    is **candidate generation, never a semantic verdict**. Eligible candidates need
@@ -138,12 +140,49 @@ The applicability phase may read baseline items only while they fit; unread item
 remain explicit metadata/refusals. Investigator responses request at most 1,800
 output tokens; verifier/applicability responses request at most 4,000 to accommodate
 complete baseline reviews. These are output limits, not total token budgets.
-The overall invocation/time limits include all stages, but host/provider retry and
-fallback policy can extend elapsed time and token use. Late work cannot publish
-after losing its lease. Interrupted calls remain explicitly ambiguous rather than
-being automatically retried. No daemon or cron job is installed. Pending work not
-reached by one batch waits for a later eligible teardown/manual invocation; a
-long-running chat may not launch after every user message.
+The per-case invocation and per-batch time limits include all stages, but
+host/provider retry and fallback policy can extend elapsed time and token use
+behind each host call. Late work cannot publish after losing its lease. Interrupted
+calls remain explicitly ambiguous rather than being automatically retried.
+
+### Finite scheduling and recovery boundary
+
+Each supervisor has **900 seconds (15 minutes) total elapsed time and at most 16
+child launches**, including cheap legacy/baseline rejections and failed batches.
+These fixed allowances never replenish, and children never launch successors or
+supervisors. This permits multi-batch backlogs (including an eight-case backlog)
+to progress without more messages, but is not a promise to drain an arbitrarily
+large or slow queue. Each child retains `max_cases_per_worker`,
+`max_model_calls_per_case`, `max_worker_seconds`, and its original fixed lease.
+Consequently one wake may spend more tokens than one batch: up to 16 batches,
+subject to the total time limit. Model-call limits do not bound provider retries
+or total tokens/billing. Normal search results still never change.
+
+A separate `supervisor.sqlite` transaction lock in the private profile/root queue
+namespace excludes other supervisors without holding a queue transaction. This
+uses standard-library SQLite on POSIX and Windows. Duplicate wakes while an owner
+is active exit immediately; timestamped wakes delayed until after exhaustion
+cannot reopen that allowance. Before an idle exit the owner releases its lock and
+rechecks the queue, so a wake racing that exit is not lost; reacquisition keeps the
+same remaining launch/time allowance. A genuinely later external turn/teardown may start
+a new finite allowance. `supervisor.log` records only the last structural exit
+reason (`idle`, `launch_budget`, `time_budget`, `disabled_or_changed`, or
+`supervisor_error`), never task/source/provider text. These are generated private
+state files, not source-controlled artifacts.
+
+A surviving supervisor waits through live worker leases (normally 360 seconds at
+the default settings), then lets the existing worker recovery close expired
+claims as `interrupted_ambiguous` before processing remaining ready cases. No
+ambiguous model call is replayed. Waiting consumes the same elapsed allowance; it
+does not consume child launches. At the elapsed deadline the supervisor kills and
+reaps its direct child, if any, and exits. This also caps a supervised child whose
+configured worker timeout is longer than the remaining supervisor allowance; a
+manual `routing-worker` retains its existing one-batch behavior.
+
+**Recovery requires the supervisor to survive.** Supervisor death, machine reboot,
+exhausted budgets, or a failed launch leave remaining work for a later eligible
+turn/teardown or manual worker invocation. No cron, system service, permanent
+daemon, startup recovery, or recursive supervisor chain is installed.
 
 ## Operator commands
 
@@ -156,7 +195,9 @@ The worker uses host-owned model access and only operates in shadow mode; it is 
 a standalone inference client. The standalone Python CLI also supports
 `routing-report`. Reports expose counters/statuses, not request/source prose by
 default. Disabling the mode stops new capture/launches but does not delete evidence
-or kill an existing worker. Wait for bounded work to exit before freezing a snapshot.
+or kill an existing worker. The supervisor rereads configuration between children
+and while waiting on leases, stopping further launches when shadow is off or the
+queue namespace changes. Wait for bounded work to exit before freezing a snapshot.
 
 ## What this does not prove
 

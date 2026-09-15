@@ -21,6 +21,7 @@ from hermes_local_knowledge.config import Config, VerifiedRoutingSettings, resol
 IDENTITY = {"session_id": "session", "task_id": "task", "turn_id": "turn"}
 REQUEST = "  Locate the Atlas restore runbook for the primary server.\n"
 QUERY = "Atlas restore runbook"
+_REAL_SPAWN = shadow_hooks._spawn_worker
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +29,8 @@ def isolated_requests(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyp
     for key in ("LOCAL_KNOWLEDGE_ROOT", "LOCAL_KNOWLEDGE_STATE_DIR",
                 shadow_hooks.SHADOW_WORKER_ENV, shadow_hooks.OKF_WORKER_ENV):
         monkeypatch.delenv(key, raising=False)
+    # Unit hooks never launch an actual host/model; integration opts in below.
+    monkeypatch.setattr(shadow_hooks, "_spawn_worker", lambda cfg: True)
     with shadow_hooks._LOCK:
         shadow_hooks._REQUESTS.clear()
     yield
@@ -307,6 +310,7 @@ def test_real_host_threaded_hooks_and_underlying_deferred_search_receipt(
 def test_lifecycle_detaches_real_fake_host_worker_and_passes_llm(
     cfg: Config, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(shadow_hooks, "_spawn_worker", _REAL_SPAWN)
     fake_host = cfg.hermes_home / "hermes_cli"
     fake_host.mkdir()
     (fake_host / "__init__.py").write_text("", encoding="utf-8")
@@ -337,11 +341,9 @@ def test_lifecycle_detaches_real_fake_host_worker_and_passes_llm(
     assert not shadow.has_work(cfg)
     assert plugin._on_session_finalize(**IDENTITY) is False
     plugin._on_session_end(**IDENTITY)
-    assert shadow.has_work(cfg)
-    assert plugin._on_session_finalize(**IDENTITY) is True
-    assert len(launched) == 1
+    assert len(launched) == 1  # Turn-end alone launches; no teardown/new message.
     # Only the test waits. The real finalizer returned immediately after launch.
-    assert launched[0].wait(timeout=15) == 1  # Explicitly unresolved fake-model result.
+    assert launched[0].wait(timeout=15) == 0  # Supervisor reached idle, even with unresolved results.
     report = shadow.report(cfg)
     assert report["cases"] == {"unresolved": 1}
     assert report["model_calls"] == 1
@@ -361,10 +363,12 @@ def test_spawn_command_is_shell_free_profile_bound_and_recursion_safe(
 
     monkeypatch.setattr(shadow_hooks.subprocess, "Popen", popen)
     monkeypatch.setattr(shadow_hooks, "_start_worker_reaper", lambda process: None)
-    assert shadow_hooks._spawn_worker(cfg)
+    assert _REAL_SPAWN(cfg)
     command, kwargs = calls[0]
-    assert command == [sys.executable, "-m", "hermes_cli.main", "local-knowledge", "routing-worker",
-                       "--hermes-home", str(cfg.hermes_home)]
+    assert command[:-2] == [sys.executable, "-m", "hermes_cli.main", "local-knowledge", "routing-supervisor",
+                           "--hermes-home", str(cfg.hermes_home)]
+    assert command[-2] == "--wake-ns"
+    assert int(command[-1]) > 0
     assert kwargs.get("shell", False) is False
     assert kwargs["cwd"] == str(cfg.hermes_home)
     assert kwargs["env"]["HERMES_HOME"] == str(cfg.hermes_home)
@@ -446,6 +450,7 @@ def test_spawn_failure_keeps_ready_work_for_recovery(
     def fail(*args: Any, **kwargs: Any) -> None:
         raise OSError("spawn failed")
 
+    monkeypatch.setattr(shadow_hooks, "_spawn_worker", _REAL_SPAWN)
     monkeypatch.setattr(shadow_hooks.subprocess, "Popen", fail)
     assert shadow_hooks.on_session_finalize(**IDENTITY) is False
     assert shadow.has_work(cfg)
