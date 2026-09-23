@@ -11,6 +11,13 @@ Durable product, ranking, privacy, and state rationale for `hermes-local-knowled
 - Stable boundaries are the `hermes_local_knowledge.plugin` entry point and `register`, the five documented tools, three lifecycle hooks and tool middleware (legacy post-tool hook fallback), the documented CLI/config behavior, and the eight names in `indexer.__all__`.
 - Model-facing native tool payloads are deliberately thinner than service/CLI data: routine calls expose only actionable routing and improvement evidence, while rich diagnostics stay in local telemetry and operator surfaces.
 
+## Artifact enrichment boundary
+
+- `verified_routing.mode: enrichment` explicitly opts into agent-selected text investigation of registered scripts/documents through the existing queue, worker, lease and dirty-index mechanism. It is distinct from observational `shadow`; default remains `off`.
+- Enrichment version 1 retains source-linked capability/alias/applicability/exclusion claims, full fingerprints and inspected line citations. AI verification judges support; deterministic validation checks identity and citation membership. Baseline candidates are optional leads, not mandatory whole-document accounting.
+- Build-time consumption adds only current positive capability/aliases to original artifacts. Changed/deleted dependencies invalidate claims and queue refresh; applicability/exclusions are not positive FTS terms. No online model or per-query source scan. Rebuild after disabling to remove indexed claims.
+- Source pages are transport bounds with continuation, not size-based source exclusions. Sanitize complete credential blocks before paging and preserve line numbers. Registry fragments without file-text support return unavailable so the investigator can continue. Budget exhaustion remains incomplete/resumable after a later matching observation, never evidence of irrelevance.
+
 ## Verified-routing shadow boundary
 
 - Shadow capture/investigation is separate, explicitly opt-in and off by default. It never alters ranking, tool responses, feedback or publication. Contract 2 binds the original host user request separately from optional bounded assistant-supplied `lookup` intent/target/operation/context, with no history window. The complete baseline page and indexed-metadata fingerprint must preserve useful evidence (including trackers); unknown coverage vetoes acceptance.

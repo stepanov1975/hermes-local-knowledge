@@ -736,6 +736,12 @@ def _build_locked(
         collect_artifacts(root, hermes_home, settings, okf_root=output_dir / "okfs"),
         key=lambda artifact: artifact.id,
     )
+    if settings.enrichment_enabled:
+        from .config import Config
+        from .shadow import apply_enrichment
+
+        apply_enrichment(Config(source_root=root, state_dir=output_dir, hermes_home=hermes_home,
+                                index_settings=settings), artifacts)
     edges = sorted(
         build_edges(artifacts),
         key=lambda edge: (edge.source, edge.target, edge.kind, edge.evidence),

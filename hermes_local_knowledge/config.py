@@ -38,6 +38,7 @@ class IndexSettings:
     known_entities: tuple[str, ...] = _DEFAULT_KNOWN_ENTITIES
     include_markdown_docs: bool = True
     exclude_dir_names: tuple[str, ...] = ()
+    enrichment_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -454,7 +455,7 @@ def _resolve_verified_routing_settings(section: Mapping[str, Any]) -> VerifiedRo
     # Unknown values (including YAML booleans) cannot enable private capture.
     mode = values.get("mode")
     return VerifiedRoutingSettings(
-        mode="shadow" if mode == "shadow" else "off",
+        mode=mode if mode in ("shadow", "enrichment") else "off",
         max_cases_per_worker=_coerce_int(
             values.get("max_cases_per_worker"), default=1, minimum=1, maximum=2,
         ),
@@ -542,6 +543,7 @@ def resolve_config(hermes_home: Path | str | None = None) -> Config:
         "config" if _present(include_markdown_docs_value) else "default"
     )
     index_settings = IndexSettings(
+        enrichment_enabled=_resolve_verified_routing_settings(section).mode == "enrichment",
         custom_skill_dirs=_coerce_tuple(
             _first_value(section, "custom_skill_dirs"),
             defaults.custom_skill_dirs,

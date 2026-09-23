@@ -84,7 +84,7 @@ def on_pre_llm_call(**kwargs: Any) -> None:
     """Bind only an exact bounded current message; never read history."""
     try:
         cfg = resolve_config()
-        if cfg.verified_routing.mode != "shadow":
+        if cfg.verified_routing.mode not in {"shadow", "enrichment"}:
             _clear_profile(cfg)
             return
         key = _key(cfg, kwargs)
@@ -113,7 +113,7 @@ def on_post_tool_call(**kwargs: Any) -> None:
         if kwargs.get("tool_name") != "knowledge_search" or _excluded(kwargs):
             return
         cfg = resolve_config()
-        if cfg.verified_routing.mode != "shadow":
+        if cfg.verified_routing.mode not in {"shadow", "enrichment"}:
             _clear_profile(cfg)
             return
         if not _hook_succeeded(kwargs) or not _identity(kwargs.get("api_request_id")):
@@ -187,7 +187,7 @@ def on_session_end(**kwargs: Any) -> None:
             _prune(time.monotonic())
             if key is not None:
                 _REQUESTS.pop(key, None)
-        if cfg.verified_routing.mode != "shadow":
+        if cfg.verified_routing.mode not in {"shadow", "enrichment"}:
             _clear_profile(cfg)
             return
         session_id = _identity(kwargs.get("session_id"))
@@ -237,7 +237,7 @@ def on_session_finalize(**kwargs: Any) -> bool:
         if _excluded(kwargs):
             return False
         cfg = resolve_config()
-        if cfg.verified_routing.mode != "shadow":
+        if cfg.verified_routing.mode not in {"shadow", "enrichment"}:
             _clear_profile(cfg)
             return False
         return _wake_supervisor(cfg)

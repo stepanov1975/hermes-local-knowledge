@@ -1,8 +1,52 @@
-# Verified routing: opt-in shadow mode
+# Verified routing: opt-in shadow and enrichment modes
 
-This feature measures whether independently investigated routes are worth reusing.
-It never changes search ranking, tool results, feedback ratings, or indexed artifacts.
-It is **disabled by default**, independently of tool-OKF generation and implicit feedback.
+Both modes are **disabled by default**, independently of tool-OKF generation and implicit feedback.
+`shadow` measures potential route reuse without changing search. `enrichment` instead investigates
+artifact capabilities and adds verified positive evidence to ordinary search on the next rebuild.
+
+## Enrichment contract (version 1)
+
+Set `local_knowledge.verified_routing.mode: enrichment` to opt in. This uses the existing
+profile/root-scoped queue, detached worker, leases, model-call accounting and dirty-index
+publication mechanism; there is no second scheduler or online model call. Changing back
+to `off` or `shadow` requires an explicit rebuild to remove already indexed enrichment.
+
+The investigator chooses `search`, paged `list`, registered `neighbors`, source `overview`,
+`find`, or line-range `read` actions. Each source page contains at most 100 lines with
+original line numbers and `next_line`; later sections remain accessible. Indexed scripts
+are read as text, never executed. Complete registered files are fingerprinted locally;
+only requested sanitized pages go to the configured provider. Multiline credentials are
+masked before page selection while retaining original line positions. This remains defense
+in depth, not permission to send private documents. Unsupported registry fragments or
+unreadable sources return an explicit unavailable result so the agent can select another
+lead; no arbitrary file paths or operational tool execution are supported.
+
+Baseline IDs are leads, not a required reading checklist. The investigator can reject
+misleading leads and decide evidence sufficiency without whole-file reads or a route-count
+ceiling. Claims are reviewed against inspected source pages by a separate verifier call.
+Exhausted call/time budgets and explicit incomplete responses retain navigation actions
+with status `incomplete`; a subsequent matching observation resumes them with a fresh
+budget. This is not a declaration that unread sources are irrelevant.
+
+Stored results require `provenance: ai_verified_enrichment`, `enrichment_version: 1`,
+`claims`, `sources`, and an inspected-line `trace`. Each claim has an original artifact
+`id`, nonempty `capability`, string `aliases`, `applicability`, `exclusions`, and citations
+(`id`, canonical `locator`, full-file `sha256`, inclusive `start_line`/`end_line`). Mechanical
+validation requires current registered identities and inspected citation ranges; AI review
+judges semantic support. Legacy shadow verdicts are not enrichment evidence.
+
+The build consumer checks dependencies against the current collected artifacts and source
+fingerprints, then adds only positive capability text and aliases to that same artifact's
+FTS evidence. Applicability/exclusions remain in private evidence, not positive keywords;
+this version does not add an applicability-aware online ranker. Changed/deleted dependencies
+remove claims on rebuild and requeue investigation. Ordinary age refresh and explicit rebuild
+still govern freshness: there are no per-query filesystem scans. Worker completion marks the
+index dirty using the existing OKF dirty-marker mechanism. Search remains deterministic and
+whole-artifact, retaining existing ranking/parent-lifting behavior; enrichment is not a guarantee
+that every paraphrase ranks first.
+
+The remaining sections describe the unchanged **shadow-only** verification/reuse contract,
+with shared lifecycle/provider notices also applying to enrichment unless stated otherwise.
 
 ## Enablement and provider boundary
 
@@ -11,7 +55,7 @@ Review the storage and token-use notice before opting in:
 ```yaml
 local_knowledge:
   verified_routing:
-    mode: shadow  # default: off; no promotion mode exists
+    mode: shadow  # default: off; enrichment enables build-time capability evidence
     max_cases_per_worker: 1  # range 1–2
     max_model_calls_per_case: 12  # range 4–24, applicability + investigator + verifier combined
     max_worker_seconds: 300  # range 30–1200

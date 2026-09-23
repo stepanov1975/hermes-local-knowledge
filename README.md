@@ -185,7 +185,19 @@ Each invocation follows Hermes' context-local active profile, including hosts th
 
 When `source_root` is omitted, runtime skills, cron jobs, and MCP configuration are still indexed from `$HERMES_HOME`, but arbitrary root-level Markdown is not included by default. Generated state belongs outside a source repository and must not be committed.
 
-## Verified-routing shadow mode (off by default)
+## Verified-routing modes (off by default)
+
+Set `local_knowledge.verified_routing.mode: enrichment` to investigate registered scripts
+and documents as read-only text, using agent-selected overview/find/line pages including
+late sections. Verified artifact-linked capabilities and aliases enter ordinary whole-artifact
+search on rebuild; original sources are fingerprinted and changed/deleted dependencies
+invalidate claims. Baseline candidates are optional leads, not a mandatory reading list.
+This reuses the shadow queue and background worker and consumes additional provider tokens.
+Only positive evidence enters FTS; applicability and exclusions remain private review context.
+No model calls or per-query source scans are added to search. Disable and rebuild to remove
+indexed enrichment. See the [enrichment contract](docs/verified-routing-shadow.md#enrichment-contract-version-1).
+
+### Observational shadow mode
 
 An optional shadow lane captures task-linked searches with separate immediate lookup intent, investigates current Markdown sources, and verifies useful evidence coverage against the complete baseline. **Search results never change.** Exact recurrence has a cheap freshness/contract gate; a bounded detached-worker applicability check can label paraphrases or changed answer quantities as asynchronous **would-reuse** when the same sources cover them. Lexical shortlisting is not the semantic verdict, and neither path demonstrates savings.
 

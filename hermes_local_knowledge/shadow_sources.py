@@ -26,8 +26,8 @@ def _db(cfg: Config) -> Path:
     return path
 
 
-def _source_path(cfg: Config, row: dict[str, Any]) -> Path:
-    if row.get("type") not in MARKDOWN_TYPES:
+def _source_path(cfg: Config, row: dict[str, Any], *, textual: bool = False) -> Path:
+    if not textual and row.get("type") not in MARKDOWN_TYPES:
         raise ValueError("unsupported_source")
     path = Path(str(row["path"])).expanduser()
     if not path.is_absolute():
@@ -38,14 +38,14 @@ def _source_path(cfg: Config, row: dict[str, Any]) -> Path:
     roots = [cfg.source_root.resolve(), (cfg.hermes_home / "skills").resolve()]
     resolved = path.resolve(strict=True)
     excluded = {".archive", ".git", ".env", *cfg.index_settings.exclude_dir_names}
-    if (resolved.suffix.lower() != ".md" or not resolved.is_file()
+    if ((not textual and resolved.suffix.lower() != ".md") or not resolved.is_file()
             or excluded.intersection(path.parts) or excluded.intersection(resolved.parts)
             or not any(resolved.is_relative_to(root) for root in roots)):
         raise ValueError("unregistered_source_path")
     return resolved
 
 
-def _read_source_bytes_windows(path: Path) -> bytes:
+def _read_source_bytes_windows(path: Path, *, complete: bool = False) -> bytes:
     """Pin every component with Win32 handles before opening its children.
 
     OPEN_REPARSE_POINT prevents following the component being opened. Keeping
@@ -112,17 +112,21 @@ def _read_source_bytes_windows(path: Path) -> bytes:
                     or bool(attributes.attributes & 0x10) == leaf
                     or file_type(handle) != 1):  # FILE_TYPE_DISK only
                 raise ValueError("unregistered_source_path")
+        chunks = []
         buffer = ctypes.create_string_buffer(MAX_SOURCE_BYTES + 1)
         count = wintypes.DWORD()
-        if not read(handles[-1], buffer, len(buffer), ctypes.byref(count), None):
-            raise win_error(last_error())
-        return buffer.raw[:count.value]
+        while True:
+            if not read(handles[-1], buffer, len(buffer), ctypes.byref(count), None):
+                raise win_error(last_error())
+            chunks.append(buffer.raw[:count.value])
+            if not complete or not count.value:
+                return b"".join(chunks)
     finally:
         for handle in reversed(handles):
             close(handle)
 
 
-def _read_source_bytes(path: Path) -> bytes:
+def _read_source_bytes(path: Path, *, complete: bool = False) -> bytes:
     """Open a policy-approved canonical path without re-following any symlinks.
 
     Pin every ancestor starting at the filesystem root, including the approved
@@ -131,7 +135,7 @@ def _read_source_bytes(path: Path) -> bytes:
     remain supported by _source_path's canonicalization before this walk.
     """
     if os.name == "nt":
-        return _read_source_bytes_windows(path)
+        return _read_source_bytes_windows(path, complete=complete)
     if (os.name != "posix" or os.open not in os.supports_dir_fd
             or not all(hasattr(os, flag) for flag in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK"))):
         # A pathname reopen is not a safe fallback on unsupported platforms.
@@ -151,19 +155,19 @@ def _read_source_bytes(path: Path) -> bytes:
             raise ValueError("unregistered_source_path")
         # Read and validate the very same descriptor, never reopen its pathname.
         with os.fdopen(fd, "rb", closefd=False) as handle:
-            return handle.read(MAX_SOURCE_BYTES + 1)
+            return handle.read() if complete else handle.read(MAX_SOURCE_BYTES + 1)
     finally:
         os.close(fd)
 
 
-def read_source(cfg: Config, artifact_id: str) -> dict[str, Any]:
+def read_source(cfg: Config, artifact_id: str, *, textual: bool = False) -> dict[str, Any]:
     """Re-resolve index identity and hash the complete current file, never a prefix."""
     row = index.get_artifact(_db(cfg), artifact_id)
     if row is None:
         raise ValueError("missing_source")
-    path = _source_path(cfg, row)
-    raw = _read_source_bytes(path)
-    if len(raw) > MAX_SOURCE_BYTES:
+    path = _source_path(cfg, row, textual=textual)
+    raw = _read_source_bytes(path, complete=True) if textual else _read_source_bytes(path)
+    if not textual and len(raw) > MAX_SOURCE_BYTES:
         raise ValueError("source_too_large")
     text = raw.decode("utf-8")
     if not text.strip():
@@ -271,6 +275,84 @@ class Evidence:
                 raise
         self.refusals[artifact_id] = reason
         return False
+
+
+class SectionEvidence:
+    """Agent-selected pages of authorized indexed text; no code execution.
+
+    Full bytes stay local for fingerprints. Only requested pages enter model
+    packets; every returned page records exact inclusive source line numbers.
+    """
+
+    def __init__(self, cfg: Config) -> None:
+        self.cfg = cfg
+        self.sources: dict[str, dict[str, Any]] = {}
+        self.pages: list[dict[str, Any]] = []
+        self.trace: list[dict[str, Any]] = []
+
+    def source(self, artifact_id: str) -> dict[str, Any]:
+        source = read_source(self.cfg, artifact_id, textual=True)
+        old = self.sources.get(artifact_id)
+        if old and identity(old) != identity(source):
+            raise ValueError("source_changed")
+        self.sources[artifact_id] = source
+        return source
+
+    def act(self, action: dict[str, Any]) -> dict[str, Any]:
+        from .artifacts import _routing_markdown
+
+        result: dict[str, Any]
+        kind = action.get("action")
+        if kind == "search":
+            result = {"candidates": index.search_index(_db(self.cfg), str(action["query"]), limit=20)}
+        elif kind == "list":
+            offset = max(0, int(action.get("offset", 0)))
+            with sqlite3.connect(_db(self.cfg).resolve().as_uri() + "?mode=ro", uri=True) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute("SELECT id,type,title,path,summary FROM artifacts ORDER BY id LIMIT 30 OFFSET ?", (offset,)).fetchall()
+            result = {"candidates": [dict(row) for row in rows], "next_offset": offset + len(rows)}
+        elif kind == "neighbors":
+            result = {"neighbors": index.get_neighbors(_db(self.cfg), str(action["id"]))}
+        else:
+            try:
+                source = self.source(str(action["id"]))
+            except (ValueError, OSError, UnicodeError):
+                result = {"status": "unavailable", "reason": "Source is not readable approved text; choose another indexed lead."}
+                self.trace.append({"action": action, "result": result})
+                return result
+            # Sanitize complete blocks before paging, retaining original line numbers.
+            lines = _routing_markdown(source["text"], preserve_lines=True).splitlines()
+            start = max(1, int(action.get("start_line", 1)))
+            count = max(1, min(100, int(action.get("count", 60))))
+            if kind == "overview":
+                selected = [(i, line) for i, line in enumerate(lines, 1)
+                            if line.startswith(("#", "def ", "class ", "function ")) and i >= start][:count]
+            elif kind == "find":
+                needle = str(action["query"]).casefold()
+                selected = [(i, line) for i, line in enumerate(lines, 1)
+                            if i >= start and needle in line.casefold()][:count]
+            elif kind == "read":
+                selected = list(enumerate(lines[start - 1:start - 1 + count], start))
+            else:
+                raise ValueError("invalid_evidence_action")
+            # Preserve source positions even when the sanitizer collapses a value.
+            result = {**identity(source), "total_lines": len(lines), "lines": selected,
+                      "next_line": selected[-1][0] + 1 if selected else None}
+            self.pages.append(result)
+        self.trace.append({"action": action, "result": result})
+        return result
+
+    def citations(self, value: Any, required_ids: list[str]) -> list[dict[str, Any]]:
+        checked = checked_citations(value, self.sources, required_ids)
+        seen: dict[str, set[int]] = {}
+        for page in self.pages:
+            if identity(page) != identity(self.sources[page["id"]]):
+                raise ValueError("changed_page_identity")
+            seen.setdefault(page["id"], set()).update(page.get("line_numbers", [i for i, _ in page.get("lines", [])]))
+        for citation in checked:
+            if not set(range(citation["start_line"], citation["end_line"] + 1)).issubset(seen.get(citation["id"], set())):
+                raise ValueError("unread_citation_range")
+        return checked
 
 
 def checked_citations(value: Any, sources: dict[str, dict[str, Any]],

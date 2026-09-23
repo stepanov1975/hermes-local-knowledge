@@ -55,9 +55,9 @@ def test_swap_after_validation_never_enters_evidence(
     original = shadow_sources._source_path
     raced = False
 
-    def swap(config: Config, row: dict[str, Any]) -> Path:
+    def swap(config: Config, row: dict[str, Any], *, textual: bool = False) -> Path:
         nonlocal raced
-        resolved = original(config, row)
+        resolved = original(config, row, textual=textual)
         victim = {"file": path, "ancestor": path.parent, "root": cfg.source_root}[target]
         victim.rename(victim.with_name(victim.name + "-saved"))
         victim.symlink_to(outside / "guide.md" if target == "file" else outside,
@@ -83,8 +83,8 @@ def test_nonregular_swap_rejected_before_read(
     cfg, artifact_id, path = source
     original = shadow_sources._source_path
 
-    def swap(config: Config, row: dict[str, Any]) -> Path:
-        resolved = original(config, row)
+    def swap(config: Config, row: dict[str, Any], *, textual: bool = False) -> Path:
+        resolved = original(config, row, textual=textual)
         path.unlink()
         if replacement == "directory":
             path.mkdir()
@@ -211,7 +211,7 @@ def test_windows_dispatch_does_not_require_posix_primitives(
     monkeypatch.setattr(shadow_sources, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(shadow_sources, "_read_source_bytes_windows", reader)
     assert shadow_sources._read_source_bytes(path) == b"approved"
-    reader.assert_called_once_with(path)
+    reader.assert_called_once_with(path, complete=False)
 
 
 def test_source_unicode_hash_and_invalid_utf8(source: tuple[Config, str, Path]) -> None:
@@ -321,8 +321,8 @@ def test_windows_junction_swap_never_enters_evidence(
     original = shadow_sources._source_path
     victim = path.parent if target == "ancestor" else cfg.source_root
 
-    def swap(config: Config, row: dict[str, Any]) -> Path:
-        resolved = original(config, row)
+    def swap(config: Config, row: dict[str, Any], *, textual: bool = False) -> Path:
+        resolved = original(config, row, textual=textual)
         victim.rename(victim.with_name(victim.name + "-saved"))
         subprocess.run(["cmd", "/c", "mklink", "/J", str(victim), str(outside)],
                        check=True, capture_output=True)

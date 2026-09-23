@@ -167,20 +167,31 @@ def _safe_read_text(path: Path, *, max_chars: int = -1, missing_ok: bool = False
         return ""
 
 
-def _routing_markdown(text: str) -> str:
+def _routing_markdown(text: str, *, preserve_lines: bool = False) -> str:
     """Mask credential values before deriving any routing fields.
 
     This is defense in depth for curated routing Markdown, not a classifier that
     makes arbitrary private documents safe to ingest. Keep source scope explicit.
     """
-    text = re.sub(
+    def sub(pattern: str, replacement: Any, value: str, *, flags: int = 0) -> str:
+        def replace(match: re.Match[str]) -> str:
+            rendered = str(replacement(match) if callable(replacement) else match.expand(replacement))
+            if preserve_lines:
+                # Keep continuation positions without exposing a masked block's body.
+                missing = match.group(0).count("\n") - rendered.count("\n")
+                padding = "\n<redacted>" * max(0, missing)
+                rendered = rendered[:-1] + padding + "\n" if rendered.endswith("\n") else rendered + padding
+            return str(rendered)
+        return re.sub(pattern, replace, value, flags=flags)
+
+    text = sub(
         r"-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\Z)",
         "<redacted>", text, flags=re.DOTALL,
     )
     text = _sanitize_mcp_url(text)
     # A header scheme is evidence of a credential; a prose heading such as
     # 'Authorization: document Bearer authentication workflow' is not.
-    text = re.sub(
+    text = sub(
         r"(?im)(\b(?:authorization|proxy-authorization)\s*[:=]\s*)(?:Bearer|Basic)[ \t]+[^\s`\"']+",
         r"\1<redacted>", text,
     )
@@ -190,7 +201,7 @@ def _routing_markdown(text: str) -> str:
         return name.lower() not in {"key", "authorization", "proxy-authorization", "cookie", "set-cookie"} and _mcp_secret_name(name)
 
     # YAML literal/folded scalar credentials must not leak their indented body.
-    text = re.sub(
+    text = sub(
         r"(?m)^(?P<indent>[ \t]*)(?P<key>[\w.-]+):[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n"
         r"(?:(?P=indent)[ \t]+[^\n]*(?:\n|\Z)|[ \t]*\n)+",
         lambda m: f"{m.group('indent')}{m.group('key')}: <redacted>\n"
@@ -199,7 +210,7 @@ def _routing_markdown(text: str) -> str:
     )
     # Bare YAML credential scalars may contain spaces. Consume the whole value,
     # not only its first word; keep this rule anchored to a config-shaped line.
-    text = re.sub(
+    text = sub(
         r"(?m)^(?P<prefix>[ \t]*)(?P<key>[\w.-]+):[ \t]+[^\n]+",
         lambda m: f"{m.group('prefix')}{m.group('key')}: <redacted>"
         if credential_name(m.group("key")) else m.group(0),
@@ -207,7 +218,10 @@ def _routing_markdown(text: str) -> str:
     )
     assignment = re.compile(
         r'''(?P<key>[\w.-]+)["']?\s*(?P<separator>[:=])\s*'''
-        r'''(?P<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s`,;}\]]+)'''
+        # Match Python triple quotes before ordinary quotes (otherwise only the
+        # first two quotes are masked and paged credential bodies remain visible).
+        r'''(?P<value>(?s:(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?:(?P=triple)|\Z))'''
+        r'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s`,;}\]]+)'''
     )
 
     def mask(match: re.Match[str]) -> str:
@@ -216,9 +230,9 @@ def _routing_markdown(text: str) -> str:
             return f"{key}{match.group('separator')}<redacted>"
         return match.group(0)
 
-    text = assignment.sub(mask, text)
+    text = sub(assignment.pattern, mask, text)
     # Shell examples commonly pass secrets as separate arguments.
-    text = re.sub(
+    text = sub(
         r'''(?P<flag>--[\w-]+)\s+(?P<value>"[^"\n]*"|'[^'\n]*'|[^\s`]+)''',
         lambda m: f"{m.group('flag')} <redacted>" if _mcp_secret_name(m.group("flag")) else m.group(0),
         text,

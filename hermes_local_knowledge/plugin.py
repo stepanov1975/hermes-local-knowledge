@@ -1273,7 +1273,7 @@ def register(ctx: Any) -> None:
             # Shadow's only optional text input; never copy conversation history.
             request = kwargs.get("user_message")
             try:
-                shadow_enabled = resolve_config().verified_routing.mode == "shadow"
+                shadow_enabled = resolve_config().verified_routing.mode in {"shadow", "enrichment"}
             except Exception:
                 # Optional capture must not prevent the host's model request.
                 shadow_enabled = False

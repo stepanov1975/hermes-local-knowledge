@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.3b8] - 2026-09-23
+
+### Added
+
+- Opt-in artifact capability enrichment through the existing investigation queue and worker, with agent-selected script/document pages, full-source fingerprints and cited semantic review.
+- Build-time positive capability/alias indexing on original artifacts; changed or missing dependencies invalidate evidence and requeue investigation without online model calls.
+- Whole-source, line-preserving credential masking before page selection; unavailable registry fragments remain navigable limitations rather than terminating investigation.
+
 ## [0.5.3b7] - 2026-09-23
 
 ### Changed
