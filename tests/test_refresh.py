@@ -210,6 +210,7 @@ def test_managed_reads_during_cross_process_pair_publication(tmp_path: Path, out
     cfg = config(tmp_path)
     service = LocalKnowledgeService(cfg)
     service.rebuild()
+    service.ensure_index()  # Warm acceptance must not hide a subsequent split.
     (cfg.source_root / "beta.md").write_text("# Zebracobalt repair\nNew reference.")
     code = """
 import sys

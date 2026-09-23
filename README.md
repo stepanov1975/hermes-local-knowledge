@@ -250,6 +250,8 @@ okf_index_dirty/
 
 `index_build.lock` is the regular-file compatibility gate shared with v0.3.12 builders. New builders hold it and the SQLite transaction lock in `index_build.sqlite` for collection, validation, and publication. SQLite metadata binds `index.sqlite` to the exact `index.jsonl` bytes: a caught publication failure restores the prior pair, and a crash-split pair is classified as corrupt and rebuilt by the next managed lookup. `okf_index_dirty/` contains tokens that make the next managed lookup rebuild; a successful build removes only the tokens it covered.
 
+Healthy managed lookups fully validate the SQLite/JSONL pair on first encounter, then reuse that successful validation within the process while both resolved file identities (device, inode, size, nanosecond modification and change times) remain unchanged. SQLite WAL/journal presence bypasses reuse. Replacement, observed edits, missing files, dirty tokens, explicit rebuilds, and query read failures invalidate acceptance; publication still validates fully and background age refresh is unchanged. This assumes a trusted same-principal filesystem: stat identity is not protection against malicious byte changes with forged metadata. Explicit format validation and `doctor --rebuild` still perform full checks. No query results or ranking decisions are cached.
+
 None of these files belong in source control.
 
 ## OKF lifecycle

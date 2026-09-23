@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import time
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +87,10 @@ class LocalKnowledgeService:
 
     def _metadata(self, db_path: Path) -> dict[str, Any]:
         metadata = self._base_metadata(db_path)
-        metadata.update(self._index_metadata_fn(db_path))
+        with self._index_read(db_path):
+            metadata.update(self._index_metadata_fn(db_path))
+        if metadata.get("index_metadata_error"):
+            index._invalidate_managed_validation(db_path)
         return metadata
 
     def _build(
@@ -94,6 +98,7 @@ class LocalKnowledgeService:
         *,
         force: bool,
     ) -> tuple[tuple[list[Artifact], list[Edge]] | None, dict[str, Any]]:
+        index._invalidate_managed_validation(self.db_path)
         started = time.perf_counter()
         build_result = self._build_index_fn(
             self.config.source_root,
@@ -123,7 +128,10 @@ class LocalKnowledgeService:
     def ensure_index(self) -> tuple[Path, dict[str, Any]]:
         """Ensure the managed index through the format-4 builder."""
 
-        if not index._dirty_tokens(self.config.state_dir) and not index._managed_index_needs_rebuild(self.db_path):
+        dirty = index._dirty_tokens(self.config.state_dir)
+        if dirty:
+            index._invalidate_managed_validation(self.db_path)
+        if not dirty and not index._managed_index_needs_rebuild(self.db_path):
             refresh.maybe_refresh(self.config)
             return self.db_path, self._metadata(self.db_path)
         _build_result, metadata = self._build(force=False)
@@ -153,6 +161,14 @@ class LocalKnowledgeService:
             return target, metadata
         return self.ensure_index()
 
+    @contextmanager
+    def _index_read(self, target: Path) -> Iterator[None]:
+        try:
+            yield
+        except (OSError, sqlite3.Error):
+            index._invalidate_managed_validation(target)
+            raise
+
     def search(
         self,
         query: str,
@@ -168,45 +184,46 @@ class LocalKnowledgeService:
             db_path=db_path,
             ensure=ensure,
         )
-        baseline_rows = self._search_index_fn(
-            target,
-            query,
-            limit=limit,
-            artifact_type=artifact_type,
-        )
-        index_source_root = self._index_source_root_fn(target)
-        if db_path is None and index_source_root == str(self.config.source_root):
-            decision = decide_feedback_route(
-                baseline_rows,
-                usage_db_path=self.usage_db_path,
-                root=self.config.source_root,
-                query=query,
+        with self._index_read(target):
+            baseline_rows = self._search_index_fn(
+                target,
+                query,
+                limit=limit,
                 artifact_type=artifact_type,
-                db_path=target,
-                limit=limit,
-                search_index_fn=self._search_index_fn,
-                allow_implicit=self.config.implicit_feedback.enabled,
-                implicit_min_confirmations=(
-                    self.config.implicit_feedback.min_confirmations
-                ),
-                implicit_max_generic_queries=(
-                    self.config.implicit_feedback.max_generic_queries
-                ),
             )
-        else:
-            decision = apply_feedback_route(
-                baseline_rows,
-                route=None,
-                feedback_max_id=None,
-                db_path=target,
-                limit=limit,
-                search_index_fn=self._search_index_fn,
+            index_source_root = self._index_source_root_fn(target)
+            if db_path is None and index_source_root == str(self.config.source_root):
+                decision = decide_feedback_route(
+                    baseline_rows,
+                    usage_db_path=self.usage_db_path,
+                    root=self.config.source_root,
+                    query=query,
+                    artifact_type=artifact_type,
+                    db_path=target,
+                    limit=limit,
+                    search_index_fn=self._search_index_fn,
+                    allow_implicit=self.config.implicit_feedback.enabled,
+                    implicit_min_confirmations=(
+                        self.config.implicit_feedback.min_confirmations
+                    ),
+                    implicit_max_generic_queries=(
+                        self.config.implicit_feedback.max_generic_queries
+                    ),
+                )
+            else:
+                decision = apply_feedback_route(
+                    baseline_rows,
+                    route=None,
+                    feedback_max_id=None,
+                    db_path=target,
+                    limit=limit,
+                    search_index_fn=self._search_index_fn,
+                )
+            metadata[ROUTING_TRACE_METADATA_KEY] = SearchRoutingTrace(
+                baseline_ids=tuple(str(row.get("id")) for row in baseline_rows),
+                decision=decision,
             )
-        metadata[ROUTING_TRACE_METADATA_KEY] = SearchRoutingTrace(
-            baseline_ids=tuple(str(row.get("id")) for row in baseline_rows),
-            decision=decision,
-        )
-        return decision.rows, metadata
+            return decision.rows, metadata
 
     def get(
         self,
@@ -221,7 +238,8 @@ class LocalKnowledgeService:
             db_path=db_path,
             ensure=ensure,
         )
-        return self._get_artifact_fn(target, artifact_id), metadata
+        with self._index_read(target):
+            return self._get_artifact_fn(target, artifact_id), metadata
 
     def neighbors(
         self,
@@ -236,7 +254,8 @@ class LocalKnowledgeService:
             db_path=db_path,
             ensure=ensure,
         )
-        return self._get_neighbors_fn(target, artifact_id), metadata
+        with self._index_read(target):
+            return self._get_neighbors_fn(target, artifact_id), metadata
 
     def record_usage(self, *, tool: str, success: bool, **kwargs: Any) -> int | None:
         """Record lookup telemetry without allowing telemetry failures to escape."""

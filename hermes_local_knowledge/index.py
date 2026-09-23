@@ -173,6 +173,54 @@ def index_needs_rebuild(db_path: Path) -> bool:
     return state in {"missing", "corrupt", "older"}
 
 
+# Validation depends on the pair, not caller configuration. Keep this process-local
+# across short-lived services; distinct resolved paths never share acceptance.
+_ValidatedGeneration = tuple[tuple[str, int, int, int, int, int], ...]
+_VALIDATED_GENERATIONS: dict[Path, _ValidatedGeneration] = {}
+
+
+def _invalidate_managed_validation(db_path: Path) -> None:
+    db_path = db_path.expanduser()
+    _VALIDATED_GENERATIONS.pop(db_path.parent.resolve() / db_path.name, None)
+
+
+def _managed_generation(db_path: Path) -> _ValidatedGeneration | None:
+    """Cheap identity under a trusted same-principal filesystem boundary.
+
+    Writable SQLite sidecars bypass reuse: a WAL may change independently of
+    the main file. ctime also detects ordinary edits with restored mtime.
+    """
+    try:
+        resolved_db = db_path.resolve(strict=True)
+        if any(Path(f"{resolved_db}{suffix}").exists() for suffix in ("-wal", "-journal")):
+            return None
+        identity = []
+        for path in (db_path, db_path.with_name("index.jsonl")):
+            resolved = path.resolve(strict=True)
+            stat = resolved.stat()
+            identity.append((str(resolved), stat.st_dev, stat.st_ino, stat.st_size,
+                             stat.st_mtime_ns, stat.st_ctime_ns))
+        return tuple(identity)
+    except OSError:
+        return None
+
+
+def _validated_index_needs_rebuild(db_path: Path) -> bool:
+    db_path = db_path.expanduser()
+    db_path = db_path.parent.resolve() / db_path.name
+    before = _managed_generation(db_path)
+    if before is not None and _VALIDATED_GENERATIONS.get(db_path) == before:
+        return False
+    _invalidate_managed_validation(db_path)
+    needs_rebuild = index_needs_rebuild(db_path)
+    if not needs_rebuild and before is not None and before == _managed_generation(db_path):
+        # A small bound prevents accumulating retired profile/temp-index paths.
+        if len(_VALIDATED_GENERATIONS) >= 64:
+            _VALIDATED_GENERATIONS.clear()
+        _VALIDATED_GENERATIONS[db_path] = before
+    return needs_rebuild
+
+
 def _managed_index_needs_rebuild(db_path: Path) -> bool:
     """Accept a fully validated old pair while another publisher holds the gate.
 
@@ -181,7 +229,7 @@ def _managed_index_needs_rebuild(db_path: Path) -> bool:
     a busy lock alone is never evidence that a corrupt index is readable.
     Stable crash splits still require repair, even if a rollback file survived.
     """
-    if not index_needs_rebuild(db_path):
+    if not _validated_index_needs_rebuild(db_path):
         return False
     if not db_path.is_file():
         return True
@@ -190,7 +238,7 @@ def _managed_index_needs_rebuild(db_path: Path) -> bool:
         if _try_acquire_legacy_index_build_lock(fd):
             _release_legacy_index_build_lock(fd)
             # Publication may have completed since the first classification.
-            return index_needs_rebuild(db_path)
+            return _validated_index_needs_rebuild(db_path)
         for companion in db_path.parent.glob(".index.jsonl.rollback.*.tmp"):
             try:
                 _validate_sqlite(db_path, jsonl_path=companion)
@@ -198,7 +246,7 @@ def _managed_index_needs_rebuild(db_path: Path) -> bool:
                 continue
             return False
         # A completed publisher may already have removed its rollback copy.
-        return index_needs_rebuild(db_path)
+        return _validated_index_needs_rebuild(db_path)
     finally:
         _close_legacy_index_build_lock(fd)
 
@@ -680,6 +728,7 @@ def _build_locked(
 ) -> tuple[list[Artifact], list[Edge]]:
     db_path = output_dir / "index.sqlite"
     jsonl_path = output_dir / "index.jsonl"
+    _invalidate_managed_validation(db_path)
     _refuse_newer_index(db_path)
     covered_tokens = _dirty_tokens(output_dir)
     started = time.perf_counter()
@@ -860,6 +909,7 @@ def index_source_root(db_path: Path) -> str | None:
         finally:
             connection.close()
     except (OSError, sqlite3.Error):
+        _invalidate_managed_validation(db_path)
         return None
     return str(row[0]) if row is not None else None
 
