@@ -31,6 +31,9 @@ def cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
     (config.source_root / "docs").mkdir(parents=True)
     config.hermes_home.mkdir()
     (config.source_root / "docs/atlas.md").write_text("# Atlas restore runbook\nRestore Atlas backup.\n")
+    # Transport fixtures are synthetic; cold real-registry acquisition has its
+    # own integration test and must not import the host inside barrier timers.
+    monkeypatch.setattr(okf, "_tool_metadata", lambda name: (None, None))
     monkeypatch.setattr(observer, "resolve_config", lambda: config)
     monkeypatch.setattr(plugin, "resolve_config", lambda: config)
     monkeypatch.setattr(shadow_hooks, "_wake_supervisor", lambda cfg: False)
@@ -889,6 +892,6 @@ def test_okf_error_schema_parity_and_unkeyed_limit(cfg: Config, monkeypatch: pyt
     with sqlite3.connect(cfg.state_dir / "okf_queue.sqlite") as conn:
         row = conn.execute("SELECT use_count, success_count, error_count, schema_json, schema_hash FROM okf_candidates").fetchone()
     assert row[:3] == (2, 0, 2)
-    assert json.loads(row[3]) == okf.project_routing_schema(schema)
+    assert json.loads(row[3]) == okf.project_registry_schema(schema)
     assert row[4] == okf.schema_hash(schema)
     assert queue.stats()["unkeyed"] == 2

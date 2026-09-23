@@ -2367,7 +2367,7 @@ artifact_type: tool_okf
 tool: public_demo_tool
 toolset: local_knowledge
 schema_hash: {candidate["schema_hash"]}
-generator_version: "4"
+generator_version: "{candidate["generator_version"]}"
 generated: {{"by":"test-generator/1","at":"2026-08-30T00:00:00Z"}}
 title: Public demo router
 aliases:

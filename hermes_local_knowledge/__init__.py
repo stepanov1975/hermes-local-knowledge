@@ -1,3 +1,3 @@
 """Reusable local capability index for Hermes Agent."""
 
-__version__ = "0.5.3b6"
+__version__ = "0.5.3b7"

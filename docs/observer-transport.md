@@ -45,7 +45,13 @@ reservation belongs after that boundary; unadmitted/full tools have no fence.
 
 ## Evidence and privacy
 
-Each receipt is serialized before enqueue completion, limited to **64 KiB**.
+Each runtime receipt is serialized before enqueue completion, limited to **64 KiB**.
+Sanitized installed-registry schema documentation travels separately on the same
+reservation, outside that runtime limit: all documented properties, nested schema
+nodes and composition branches are retained without depth, count or text-size
+cutoffs. Structural schema/argument projections and runtime result decoding stay
+bounded. Cyclic or non-JSON registry definitions are rejected; provider limits
+remain explicit generation failures, not silent documentation truncation.
 It retains the five host correlation IDs and exclusion flags, copied ContextVars,
 and a snapshot of the entire resolved plugin configuration. Worker-time profile
 changes do not redirect accepted work. IDs and locators are rejected when too
@@ -57,9 +63,10 @@ Receipts contain only the evidence existing consumers require:
 - exact artifact ID for `knowledge_get`;
 - an absolute-path argument plus a content-*presence* marker for `read_file`, or
   the successful canonical `_source_path` for `skill_view`;
-- structural schema, its original digest, positional argument shape and normalized
-  success/error classification for OKF. Raw schema descriptions/defaults/examples,
-  argument values and arbitrary output bodies are not retained for OKF;
+- structural schema plus sanitized approved installed-registry tool/property
+  descriptions, its original digest, positional argument shape and normalized
+  success/error classification for OKF. Defaults/examples/const/enum values,
+  runtime argument values and arbitrary output bodies are not retained for OKF;
 - bounded current user-request text only when shadow mode is enabled. No history
   window is copied. Existing shadow privacy/provider disclosures still apply.
 

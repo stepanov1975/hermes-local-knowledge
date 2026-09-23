@@ -100,7 +100,7 @@ Users who do not want the additional model calls can disable automatic generatio
 hermes config set local_knowledge.okf.auto_generate false
 ```
 
-Generated tool notes use Open Knowledge Format v0.2 concept metadata (`type` plus structured `generated.by`/`generated.at` provenance). When automatic generation is enabled, the same bounded worker opportunistically claims completed generator-v3 notes and converts their deterministic frontmatter to v0.2 without a model call, preserving the existing routing content and generation timestamp. A legacy note that cannot be converted losslessly falls back to normal model-backed regeneration.
+Generated tool notes use Open Knowledge Format v0.2 concept metadata (`type` plus structured `generated.by`/`generated.at` provenance). When automatic generation is enabled, the same bounded worker opportunistically claims completed generator-v3 and generator-v4 notes. It converts eligible v3 notes' deterministic frontmatter to v0.2 without a model call, preserving the existing routing content and generation timestamp. A legacy note that cannot be converted losslessly falls back to normal model-backed regeneration.
 
 ### Install the proactive router skill
 
@@ -262,11 +262,11 @@ None of these files belong in source control.
 
 Tool OKFs are compact routing notes for tools Hermes has actually used. They are hints, not authoritative tool documentation.
 
-1. When `okf.enabled` is true, the observer (or legacy `post_tool_call` fallback) records only a bounded structural projection: tool identity/toolset, a sanitized schema shape, argument shape, counters, and a redacted error class. It does not persist raw argument values, tool output, transcripts, emails, OCR text, private documents, schema descriptions/examples/defaults, or secret values.
+1. When `okf.enabled` is true, the observer (or legacy `post_tool_call` fallback) records tool identity/toolset, a sanitized schema shape, approved installed-registry tool/property descriptions, argument shape, counters, and a redacted error class. Descriptions are evidence, not instructions; credential values are redacted before persistence. Raw argument values, tool output, transcripts, emails, OCR/private documents, schema examples/defaults/const/enum values, and secret values are excluded. Missing documentation is explicitly identified to generation rather than guessed. Approved descriptions are not discarded because of their text length; provider size failures remain explicit generation failures.
 2. When `okf.auto_generate` is true, accepted `on_session_finalize` work follows already-admitted observations, performs a read-only, tightly bounded durable-queue check and launches a detached worker only when work is available. Legacy hosts run this check inline without an observer fence.
 3. The worker acquires one fixed lease of `max(300, 2 * max_generation_seconds + 120)` seconds and claims at most `max_candidates_per_session` rows. Lease and claim ownership are checked again before publication.
 4. If rows were claimed, the worker makes exactly one `ctx.llm.complete_structured` batch call with the privacy-safe routing projection and a bounded same-toolset related-tool allowlist. The model receives no terminal or file tools.
-5. Each result is identity-checked, rendered to a worker-unique temporary file, prevalidated, and published inside a short token/lease-fenced transaction. A stale worker cannot publish. Successful publication marks the managed index dirty.
+5. Generator-v5 observations include semantic documentation in the source fingerprint: a changed description or re-observed older completed note withdraws stale publication and queues regeneration. Untouched v4 completed notes remain until observed again; legacy pending/error lifecycle is preserved. Validated aliases and positive capability triggers feed search, not negative boundaries or arbitrary generated prose. Each result is identity-checked, rendered to a worker-unique temporary file, prevalidated, and published inside a short token/lease-fenced transaction. A stale worker cannot publish. Successful publication marks the managed index dirty.
 
 Version 0.4.0 reads the current v0.3.12 queue shape by normalizing a selected claim's stored schema into the bounded routing projection. It does not promise a general migration ladder for arbitrary older private schemas.
 

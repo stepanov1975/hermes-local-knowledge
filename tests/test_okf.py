@@ -711,7 +711,7 @@ def test_worker_uses_one_structured_call_for_one_bounded_batch(tmp_path: Path, m
             assert len(packets) == 2
             assert all(
                 set(packet)
-                == {"tool", "toolset", "schema_hash", "schema", "allowed_related_tools", "arg_shape"}
+                == {"tool", "toolset", "schema_hash", "schema", "allowed_related_tools", "arg_shape", "documentation_status"}
                 for packet in packets
             )
             return SimpleNamespace(
@@ -1005,6 +1005,7 @@ def test_claim_preserves_legacy_pending_retry_exhaustion(tmp_path: Path) -> None
 
 
 def test_opportunistic_migration_does_not_reclaim_future_generator_rows(tmp_path: Path) -> None:
+    future = str(int(okf.OKF_GENERATOR_VERSION) + 1)
     schema = {"type": "object"}
     tool_name = "future_tool"
     okf.upsert_tool_candidate(tmp_path, tool_name=tool_name, toolset="demo", schema=schema, args={})
@@ -1017,8 +1018,8 @@ def test_opportunistic_migration_does_not_reclaim_future_generator_rows(tmp_path
     )
     with sqlite3.connect(okf.okf_queue_db_path(tmp_path)) as conn:
         conn.execute(
-            "UPDATE okf_candidates SET generator_version = '5' WHERE tool_name = ?",
-            (tool_name,),
+            "UPDATE okf_candidates SET generator_version = ? WHERE tool_name = ?",
+            (future, tool_name),
         )
 
     okf.upsert_tool_candidate(
@@ -1032,7 +1033,7 @@ def test_opportunistic_migration_does_not_reclaim_future_generator_rows(tmp_path
         assert conn.execute(
             "SELECT status, generator_version, use_count FROM okf_candidates WHERE tool_name = ?",
             (tool_name,),
-        ).fetchone() == ("done", "5", 1)
+        ).fetchone() == ("done", future, 1)
         conn.execute(
             "UPDATE okf_candidates SET status = 'pending' WHERE tool_name = ?",
             (tool_name,),
@@ -1044,15 +1045,15 @@ def test_opportunistic_migration_does_not_reclaim_future_generator_rows(tmp_path
         assert conn.execute(
             "SELECT status, generator_version, use_count FROM okf_candidates WHERE tool_name = ?",
             (tool_name,),
-        ).fetchone() == ("pending", "5", 1)
+        ).fetchone() == ("pending", future, 1)
         conn.execute(
             """
             UPDATE okf_candidates
             SET status = 'claimed', claimed_at = '2026-01-01T00:00:00Z',
-                claim_token = 'future-claim', claim_generator_version = '5'
+                claim_token = 'future-claim', claim_generator_version = ?
             WHERE tool_name = ?
             """,
-            (tool_name,),
+            (future, tool_name),
         )
 
     assert not okf.has_generation_work(
@@ -1070,7 +1071,7 @@ def test_opportunistic_migration_does_not_reclaim_future_generator_rows(tmp_path
         assert conn.execute(
             "SELECT status, generator_version, claim_generator_version FROM okf_candidates WHERE tool_name = ?",
             (tool_name,),
-        ).fetchone() == ("claimed", "5", "5")
+        ).fetchone() == ("claimed", future, future)
         conn.execute(
             """
             UPDATE okf_candidates
@@ -1086,7 +1087,7 @@ def test_opportunistic_migration_does_not_reclaim_future_generator_rows(tmp_path
         assert conn.execute(
             "SELECT status, generator_version, attempt_count FROM okf_candidates WHERE tool_name = ?",
             (tool_name,),
-        ).fetchone() == ("error", "5", 3)
+        ).fetchone() == ("error", future, 3)
 
 
 def test_future_generator_guard_is_atomic_with_candidate_upsert(
@@ -1219,6 +1220,7 @@ def test_worker_normalizes_only_claimed_v0312_schema_projection(tmp_path: Path, 
     assert okf.run_worker(llm=Llm(), hermes_home=hermes_home) == 0
     assert len(packets) == 1
     assert set(packets[0]) == {
+        "documentation_status",
         "tool",
         "toolset",
         "schema_hash",
@@ -1826,6 +1828,7 @@ def test_admission_and_worker_packet_exclude_raw_schema_args_result_and_error_me
     assert len(calls) == 1
     rendered_call = json.dumps(calls[0], sort_keys=True)
     assert set(json.loads(calls[0]["input"][0]["text"])["candidates"][0]) == {
+        "documentation_status",
         "tool",
         "toolset",
         "schema_hash",

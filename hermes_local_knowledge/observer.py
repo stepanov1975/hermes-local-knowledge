@@ -44,35 +44,44 @@ def context_fields(source: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _schema_snapshot(schema: Any) -> Any:
-    """Admit only a bounded JSON tree before either projection or raw hashing.
+    """Snapshot registry JSON; approved definitions retain complete documentation.
 
-    Count shared children on every occurrence, not once per object identity:
-    both the projector and JSON encoder expand them. Copying also prevents a
-    later registry mutation from invalidating the admission bounds. Reject the
-    receipt rather than hashing a truncated schema as if it were complete.
+    Bare schemas retain the defensive work budget. Installed named definitions
+    are the documentation approval boundary, not untrusted runtime receipts.
+    Cycles and non-JSON objects remain invalid for either source.
     """
+    definition = schema.get("function", schema) if type(schema) is dict else None
+    approved = (type(definition) is dict and okf._schema_name(definition.get("name")) is not None
+                and type(definition.get("parameters")) is dict)
+    active: set[int] = set()
     nodes_left = 4096
     chars_left = MAX_RECEIPT_BYTES
 
     def copy(value: Any, depth: int) -> Any:
         nonlocal nodes_left, chars_left
         nodes_left -= 1
-        if nodes_left < 0 or depth > 32:
+        if not approved and (nodes_left < 0 or depth > 32):
             raise ValueError("schema exceeds observer budget")
         if type(value) is str:
             chars_left -= len(value)
-            if chars_left < 0:
+            if not approved and chars_left < 0:
                 raise ValueError("schema exceeds observer budget")
             return value
-        if type(value) is dict:
-            result = {}
-            for key, child in value.items():
-                if type(key) is not str:
-                    raise ValueError("schema is not a JSON tree")
-                result[copy(key, depth + 1)] = copy(child, depth + 1)
-            return result
-        if type(value) is list:
-            return [copy(child, depth + 1) for child in value]
+        if type(value) in (dict, list):
+            if id(value) in active:
+                raise ValueError("schema cycle exceeds observer budget")
+            active.add(id(value))
+            try:
+                if type(value) is list:
+                    return [copy(child, depth + 1) for child in value]
+                result = {}
+                for key, child in value.items():
+                    if type(key) is not str:
+                        raise ValueError("schema is not a JSON tree")
+                    result[copy(key, depth + 1)] = copy(child, depth + 1)
+                return result
+            finally:
+                active.remove(id(value))
         if value is None or type(value) in (bool, float):
             return value
         if type(value) is int and value.bit_length() <= 256:
@@ -94,7 +103,7 @@ def project_call(args: Any, metadata: Mapping[str, Any]) -> dict[str, Any]:
         toolset, schema = okf._tool_metadata(name)
         schema = _schema_snapshot(schema)
         capture = {"toolset": _text(toolset, 240) or None,
-                   "schema": okf.project_routing_schema(schema),
+                   "schema": okf.project_registry_schema(schema),
                    "schema_hash": okf.schema_hash(schema)}
     except Exception:
         raise _CallProjectionError("schema_projection_error") from None
@@ -219,6 +228,7 @@ class _Slot:
     kind: str
     ready: bool = False
     payload: str | None = None
+    registry_schema: str | None = None
 
 
 class Observer:
@@ -308,6 +318,9 @@ class Observer:
             slot = self.reserve("post")
             if slot is not None:
                 payload = project_call(args, metadata)
+                # Separate approved registry evidence from the bounded runtime
+                # receipt, on the same reservation and with no additional queue.
+                slot.registry_schema = json.dumps(payload["_okf_capture"].pop("schema"))
         except _CallProjectionError as error:
             self._notice(str(error))
         except Exception:
@@ -345,6 +358,8 @@ class Observer:
                 self._counts["discarded"] += 1
             return
         payload = json.loads(slot.payload)
+        if slot.registry_schema is not None:
+            payload["_okf_capture"]["schema"] = json.loads(slot.registry_schema)
         if slot.kind == "post":
             cfg = resolve_config()
             ids = tuple(payload[key] for key in IDENTITY)
