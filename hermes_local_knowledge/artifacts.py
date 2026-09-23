@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import logging
 import os
 import re
 import tokenize
@@ -156,12 +157,73 @@ def _display_path(path: Path, *, root: Path | None = None) -> str:
         return expanded.as_posix()
 
 
-def _safe_read_text(path: Path, *, max_chars: int = 200_000) -> str:
+def _safe_read_text(path: Path, *, max_chars: int = -1, missing_ok: bool = False) -> str:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             return handle.read(max_chars)
-    except OSError:
+    except OSError as exc:
+        if not (missing_ok and isinstance(exc, FileNotFoundError)):
+            logging.getLogger(__name__).warning("Source unreadable: %s (%s)", path, type(exc).__name__)
         return ""
+
+
+def _routing_markdown(text: str) -> str:
+    """Mask credential values before deriving any routing fields.
+
+    This is defense in depth for curated routing Markdown, not a classifier that
+    makes arbitrary private documents safe to ingest. Keep source scope explicit.
+    """
+    text = re.sub(
+        r"-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\Z)",
+        "<redacted>", text, flags=re.DOTALL,
+    )
+    text = _sanitize_mcp_url(text)
+    # A header scheme is evidence of a credential; a prose heading such as
+    # 'Authorization: document Bearer authentication workflow' is not.
+    text = re.sub(
+        r"(?im)(\b(?:authorization|proxy-authorization)\s*[:=]\s*)(?:Bearer|Basic)[ \t]+[^\s`\"']+",
+        r"\1<redacted>", text,
+    )
+
+    def credential_name(name: str) -> bool:
+        # Generic keys and header/topic names are not credential assignments.
+        return name.lower() not in {"key", "authorization", "proxy-authorization", "cookie", "set-cookie"} and _mcp_secret_name(name)
+
+    # YAML literal/folded scalar credentials must not leak their indented body.
+    text = re.sub(
+        r"(?m)^(?P<indent>[ \t]*)(?P<key>[\w.-]+):[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n"
+        r"(?:(?P=indent)[ \t]+[^\n]*(?:\n|\Z)|[ \t]*\n)+",
+        lambda m: f"{m.group('indent')}{m.group('key')}: <redacted>\n"
+        if credential_name(m.group("key")) else m.group(0),
+        text,
+    )
+    # Bare YAML credential scalars may contain spaces. Consume the whole value,
+    # not only its first word; keep this rule anchored to a config-shaped line.
+    text = re.sub(
+        r"(?m)^(?P<prefix>[ \t]*)(?P<key>[\w.-]+):[ \t]+[^\n]+",
+        lambda m: f"{m.group('prefix')}{m.group('key')}: <redacted>"
+        if credential_name(m.group("key")) else m.group(0),
+        text,
+    )
+    assignment = re.compile(
+        r'''(?P<key>[\w.-]+)["']?\s*(?P<separator>[:=])\s*'''
+        r'''(?P<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s`,;}\]]+)'''
+    )
+
+    def mask(match: re.Match[str]) -> str:
+        key = match.group("key")
+        if credential_name(key):
+            return f"{key}{match.group('separator')}<redacted>"
+        return match.group(0)
+
+    text = assignment.sub(mask, text)
+    # Shell examples commonly pass secrets as separate arguments.
+    text = re.sub(
+        r'''(?P<flag>--[\w-]+)\s+(?P<value>"[^"\n]*"|'[^'\n]*'|[^\s`]+)''',
+        lambda m: f"{m.group('flag')} <redacted>" if _mcp_secret_name(m.group("flag")) else m.group(0),
+        text,
+    )
+    return text
 
 
 def _frontmatter_list(frontmatter: dict[str, Any], key: str) -> list[str]:
@@ -515,7 +577,7 @@ def _skill_candidates(root: Path, hermes_home: Path, settings: ScannerSettings) 
             allowed_roots=allowed_roots,
             excluded_dir_names=settings.exclude_dir_names,
         ):
-            text = _safe_read_text(skill_md)
+            text = _routing_markdown(_safe_read_text(skill_md))
             frontmatter = _parse_frontmatter(text)
             name = str(frontmatter.get("name") or skill_md.parent.name).strip()
             description = str(frontmatter.get("description") or _first_heading_or_paragraph(text)).strip()
@@ -548,7 +610,10 @@ def _skill_candidates(root: Path, hermes_home: Path, settings: ScannerSettings) 
                 ),
                 related=_unique(f"skill:{_slugify(item)}" for item in related_names),
                 source=source,
-                search_text="\n".join([description, " ".join(tags), " ".join(support_files)]),
+                search_text="\n".join([
+                    description, " ".join(tags), " ".join(support_files),
+                    re.sub(r"\A---[^\S\n]*\n.*?\n---[^\S\n]*(?:\n|\Z)", "", text, count=1, flags=re.DOTALL),
+                ]),
             )
             candidates.append(_candidate(artifact, skill_md, priority=priority))
     return candidates
@@ -562,7 +627,7 @@ def _parent_skill_id(path: Path, stop: Path) -> str | None:
         skill_md = parent / "SKILL.md"
         if not skill_md.exists() or _relative_to_most_specific_root(skill_md, allowed) is None:
             continue
-        text = _safe_read_text(skill_md)
+        text = _routing_markdown(_safe_read_text(skill_md))
         frontmatter = _parse_frontmatter(text)
         name = str(frontmatter.get("name") or parent.name).strip()
         return f"skill:{_slugify(name)}"
@@ -583,7 +648,7 @@ def _markdown_candidate(
     leading_metadata: Sequence[str] = (),
     priority: int = 0,
 ) -> _Candidate:
-    text = _safe_read_text(path)
+    text = _routing_markdown(_safe_read_text(path))
     relative = path.relative_to(root)
     artifact_title = title or relative.with_suffix("").as_posix()
     summary = _first_heading_or_paragraph(text) or fallback_summary or f"Markdown document {relative.as_posix()}"
@@ -610,7 +675,7 @@ def _markdown_candidate(
         ),
         related=list(related),
         source=source,
-        search_text=text[:20_000],
+        search_text=text,
     )
     return _candidate(artifact, path, priority=priority)
 
@@ -653,7 +718,7 @@ def _runtime_support_candidates(root: Path, hermes_home: Path, settings: Scanner
     ):
         # Source containment does not imply another enabled scanner collected
         # the support files. Let candidate source identities deduplicate them.
-        text = _safe_read_text(skill_md)
+        text = _routing_markdown(_safe_read_text(skill_md))
         frontmatter = _parse_frontmatter(text)
         skill_name = str(frontmatter.get("name") or skill_md.parent.name).strip()
         for subdir in ("references", "templates", "scripts", "assets"):
@@ -751,7 +816,7 @@ def _script_candidates(root: Path, settings: ScannerSettings) -> list[_Candidate
             allowed_roots=(root,),
             excluded_dir_names=settings.exclude_dir_names,
         ):
-            text = _safe_read_text(path, max_chars=50_000)
+            text = _safe_read_text(path)
             relative = path.relative_to(root)
             title = relative.as_posix()
             summary = _script_summary(path, text)
@@ -857,7 +922,7 @@ def scan_source_artifacts(
 
 
 def _load_json(path: Path) -> Any:
-    text = _safe_read_text(path, max_chars=2_000_000)
+    text = _safe_read_text(path, max_chars=2_000_000, missing_ok=True)
     if not text:
         return None
     try:
@@ -1170,7 +1235,7 @@ def _parse_mcp_servers_fallback(text: str) -> dict[str, tuple[dict[str, Any], st
 
 def _mcp_candidates(root: Path, hermes_home: Path, settings: ScannerSettings) -> list[_Candidate]:
     config_path = hermes_home / "config.yaml"
-    text = _safe_read_text(config_path, max_chars=200_000)
+    text = _safe_read_text(config_path, max_chars=200_000, missing_ok=True)
     if not text:
         return []
     config = _load_yaml(text)

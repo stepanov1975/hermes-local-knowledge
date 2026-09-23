@@ -68,6 +68,8 @@ An LLM/neural ranker is not justified without a larger labeled corpus and offlin
 - MCP environment names may aid routing; MCP environment values must never enter summaries, paths, FTS, JSONL, or related edges. Credential-like process arguments and URL userinfo are redacted before persistence.
 - Tool-OKF capture stores only bounded structural projections and counters/error classes. Raw argument values, tool outputs, transcripts, emails, OCR/private document text, schema descriptions/examples/defaults, and secret values stay outside the queue and model packet.
 - Generated OKF prose is human routing context, not positive lexical evidence. Positive evidence comes from deterministic identity, aliases, and triggers; negative boundaries and related tools do not become FTS triggers.
+- Eligible routing Markdown contributes complete sanitized internal search evidence, not only a prefix. Display summaries, identities, source scope, and whole-artifact results remain unchanged; body-only evidence is not promoted into skill triggers/entities. Script readers inspect the full source but retain only routing-safe structural metadata. Redact credential values before deriving Markdown fields; never treat sanitization as authorization for private-document ingestion. Log unreadable-source coverage rather than silently treating failure as complete content.
+- Expanded content uses the existing format-4 schema; upgrading a prefix-only corpus requires an explicit rebuild before the new recall is available.
 - Runtime `.archive` skill content is recovery material and remains excluded from active routing.
 - Public repository files contain no credentials, private telemetry rows, transcripts, or private document content.
 

@@ -42,13 +42,16 @@ metadata:
 # Quartz Router
 """,
     )
+    # Service assertions need a distinct related capability, not an arbitrary
+    # lexical tie between two equally eligible inventory skills.
     write(
         root / "custom_skills" / "quartz-helper" / "SKILL.md",
         """---
 name: quartz-helper
-description: Help with Quartz inventory operations.
+description: Diagnose Quartz connection faults.
 ---
 # Quartz Helper
+Repair connection faults before retrying an operation.
 """,
     )
     return Config(

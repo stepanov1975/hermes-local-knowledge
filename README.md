@@ -26,6 +26,10 @@ Unquoted searches recognize narrow artifact-type nouns only when a query ends in
 | `mcp_server` | `$HERMES_HOME/config.yaml` entries under `mcp_servers` or the accepted `mcp.servers` form |
 | `tool_okf` | Validated generated notes under `<state_dir>/okfs/tools/*.md` |
 
+Skills and approved routing Markdown are searched over their complete sanitized content, including late sections; results remain whole artifacts with concise summaries. Script extraction reads the complete eligible source but indexes only routing-safe structural metadata, not arbitrary body literals. Credential values in routing Markdown are masked before deriving search or display fields. This is defense in depth, not permission to ingest private documents or OCR. Unreadable sources produce an operator warning.
+
+After upgrading from prefix-only indexing, **run an explicit rebuild** (`python -m hermes_local_knowledge.cli build --from-hermes-config`) before relying on the expanded coverage. The format-4 schema is unchanged; a previously valid index does not gain full-content evidence until rebuilt.
+
 Built-in excluded directory names are `.archive`, `.git`, `.mypy_cache`, `.pytest_cache`, `.venv`, `.worktrees`, `__pycache__`, `htmlcov`, `logs`, `node_modules`, `venv`, and `worktrees`. `exclude_dir_names` adds deployment-specific exclusions.
 
 ## Five tools

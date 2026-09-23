@@ -41,6 +41,133 @@ def write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+@pytest.mark.parametrize("runtime", [False, True])
+def test_full_skill_body_routes_to_whole_artifact(tmp_path: Path, runtime: bool) -> None:
+    root, home, state = tmp_path / "repo", tmp_path / "home", tmp_path / "state"
+    skill = (home / "skills" if runtime else root / "custom_skills") / "banner-art"
+    write(skill / "SKILL.md", "---\nname: banner-art\ndescription: Render banners.\n---\n"
+          "# Banners\nUse asciified for remote rendering.\n" + "ordinary prose\n" * 16000
+          + "\n## Thought bubbles\nRun cowthink.\nNot for zebraproxy deployment.\n")
+    build_index(root, state, hermes_home=home)
+    for query in ("asciified", "cowthink", '"Thought bubbles"'):
+        rows = search_index(state / "index.sqlite", query)
+        assert rows[0]["id"] == "skill:banner-art"
+        assert rows[0]["summary"] == "Render banners."
+        assert "search_text" not in rows[0]
+    skill_artifact = next(a for a in scan_skills_and_support_docs(root, home, Settings()) if a.type == "skill")
+    assert "zebraproxy" not in skill_artifact.triggers + skill_artifact.entities
+
+
+@pytest.mark.parametrize("relative", ["notes.md", "docs/guide.md", "memory/guide.md",
+                                      "custom_skills/banner-art/references/guide.md"])
+def test_full_markdown_late_sections_and_private_values(tmp_path: Path, relative: str) -> None:
+    import sqlite3
+
+    root, home, state = tmp_path / "repo", tmp_path / "home", tmp_path / "state"
+    write(root / "custom_skills/banner-art/SKILL.md", "---\nname: banner-art\ndescription: Banners.\n---\n")
+    secrets = (
+        'password="early-canary"\nSERVICE_TOKEN=env-canary\n'
+        'https://user:url-canary@example.test/api?signature=signed-canary\n'
+        'Authorization: Bearer header-canary\n'
+        'command --api-key flag-canary\n'
+    )
+    write(root / relative, "# Rendering guide\n" + secrets + "ordinary prose\n" * 16000
+          + '\n## Faraway rendering protocol\n' + secrets.replace("canary", "latecanary"))
+    build_index(root, state, hermes_home=home)
+    rows = search_index(state / "index.sqlite", '"Faraway rendering protocol"')
+    assert len(rows) == 1
+    assert rows[0]["path"] == relative
+    assert rows[0]["summary"] == "Rendering guide"
+    with sqlite3.connect(state / "index.sqlite") as db:
+        persisted = json.dumps([db.execute(f"SELECT * FROM {table}").fetchall()
+                                for table in ("artifacts", "artifact_fts", "edges")])
+    persisted += (state / "index.jsonl").read_text()
+    for prefix in ("early", "env", "url", "signed", "header", "flag"):
+        assert f"{prefix}-canary" not in persisted
+        assert f"{prefix}-latecanary" not in persisted
+
+
+def test_full_script_structural_evidence_not_literals(tmp_path: Path) -> None:
+    root, home, state = tmp_path / "repo", tmp_path / "home", tmp_path / "state"
+    write(root / "scripts/worker.py", '"""Local worker."""\n' + "# padding\n" * 25000
+          + '\ndef calibrate_prism():\n    print("private-literal-canary")\n')
+    build_index(root, state, hermes_home=home)
+    assert search_index(state / "index.sqlite", "calibrate prism")[0]["type"] == "script"
+    assert not search_index(state / "index.sqlite", "private-literal-canary")
+
+
+def test_exact_identity_beats_diagnostic_body_mentions(tmp_path: Path) -> None:
+    root, home, state = tmp_path / "repo", tmp_path / "home", tmp_path / "state"
+    write(root / "custom_skills/diagnostic-guide/SKILL.md",
+          "---\nname: diagnostic-guide\ndescription: Troubleshoot failed commands.\n---\n"
+          + "The prism-repair.py command failed; inspect diagnostic output.\n" * 4000)
+    write(root / "scripts/prism-repair.py", '"""Repair the prism."""\n')
+    build_index(root, state, hermes_home=home)
+    for query in ("prism-repair.py", "scripts/prism-repair.py", "script:scripts-prism-repair-py"):
+        assert search_index(state / "index.sqlite", query)[0]["id"] == "script:scripts-prism-repair-py"
+
+
+def test_unreadable_source_coverage_is_observable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Missing optional registries are normal; a discovered source failing to read is not.
+    build_index(tmp_path / "repo", tmp_path / "state", hermes_home=tmp_path / "home")
+    assert "Source unreadable" not in caplog.text
+    source = tmp_path / "discovered.md"
+    write(source, "# Routing guide\n")
+
+    def denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "open", denied)
+    assert artifacts_module._safe_read_text(source) == ""
+    assert "Source unreadable" in caplog.text
+    assert "PermissionError" in caplog.text
+
+
+@pytest.mark.parametrize("relative", [
+    "notes.md", "docs/guide.md", "memory/guide.md",
+    "custom_skills/routing/SKILL.md", "custom_skills/routing/references/guide.md",
+])
+def test_routing_credentials_and_prose_survive_serialization(tmp_path: Path, relative: str) -> None:
+    import sqlite3
+
+    root, home, state = tmp_path / "repo", tmp_path / "home", tmp_path / "state"
+    write(root / "custom_skills/routing/SKILL.md",
+          "---\nname: routing\ndescription: Routing guide.\n---\n")
+    prose = ("Authorization: document Bearer authentication workflow\n"
+             "key: spectral-calibration\nMODE=calibration\n"
+             "CAPABILITIES: | # safe block\n  spectral analysis\n")
+    credentials = ("password: | # comment\n  blocksecretcanary\n"
+                   "password: firstsecretcanary secondsecretcanary\n"
+                   "password: >- # folded\n  foldedsecretcanary\n"
+                   "SERVICE_TOKEN=assignmentsecretcanary\n")
+    write(root / relative, "---\nname: routing\ndescription: Routing guide.\n---\n"
+          + prose + "```yaml\n" + credentials + "```\n")
+    build_index(root, state, hermes_home=home)
+    with sqlite3.connect(state / "index.sqlite") as db:
+        persisted = json.dumps([db.execute(f"SELECT * FROM {table}").fetchall()
+                                for table in ("artifacts", "artifact_fts", "edges")])
+        search_text = "\n".join(row[0] for row in db.execute("SELECT search_text FROM artifact_fts"))
+    persisted += (state / "index.jsonl").read_text()
+    for secret in ("blocksecretcanary", "firstsecretcanary", "secondsecretcanary",
+                   "foldedsecretcanary", "assignmentsecretcanary"):
+        assert secret not in persisted
+        assert not search_index(state / "index.sqlite", secret)
+    assert prose in search_text
+    expected_path = str(Path(relative).parent) if relative.endswith("/SKILL.md") else relative
+    for phrase in ('"document Bearer authentication workflow"', '"spectral-calibration"'):
+        assert any(row["path"] == expected_path for row in search_index(state / "index.sqlite", phrase))
+
+
+def test_routing_markdown_preserves_safe_constants() -> None:
+    text = "MODE=calibration\nCAPABILITIES: |\n  spectral analysis\nPASSWORD: |\n  private-canary\n"
+    sanitized = artifacts_module._routing_markdown(text)
+    assert "MODE=calibration" in sanitized
+    assert "spectral analysis" in sanitized
+    assert "private-canary" not in sanitized
+
+
 def write_complete_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Settings]:
     root = tmp_path / "repo"
     hermes_home = tmp_path / "hermes-home"
