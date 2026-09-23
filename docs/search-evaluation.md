@@ -64,7 +64,24 @@ remains uncovered. Preserve result membership and unrelated relative order where
 the candidate promises a stable promotion, and check full control lists rather
 than only their first result.
 
-## 4. Stop with a decision and a reusable regression
+## 4. Measure the actual lookup paths
+
+Before a ranking or latency trial, run baseline against itself on the frozen
+inputs: require identical complete result lists and routing decisions, and verify
+that snapshot hashes did not change. Keep raw `search_index` relevance separate
+from feedback-assisted managed results.
+
+Time raw search, ordinary managed `service.search` (with validation enabled), and
+the registered tool handler separately. Include real telemetry writes and response
+serialization in the tool measurement, redirected to disposable private state;
+label host transport overhead as unmeasured unless it is actually exercised.
+Randomize paired execution order, repeat warm measurements, and also measure fresh
+processes. Report counts, median, p95 definition, spread, and whether the filesystem
+cache stayed warm. Separate refresh/rebuild samples from unchanged lookups. Freeze
+a baseline-informed latency tolerance before changing production code; diagnostic
+`ensure=False` timings do not measure the shipped path.
+
+## 5. Stop with a decision and a reusable regression
 
 Accept only when the named benefit reproduces, no clearly worse or misleading
 primary result is introduced, relevant controls/invariants pass, and the change
