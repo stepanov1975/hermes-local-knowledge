@@ -2,6 +2,16 @@
 
 These instructions apply to the whole repository.
 
+## Sole product goal: fast search with the most relevant results at the top
+
+The only goal of Local Knowledge is **fast search responses with high-quality, relevant results ranked at the top**. There are no other product goals. All implementation choices and evaluations must serve this goal.
+
+- Use all means necessary to provide the best-quality knowledge search results. Indexing, enrichment, agentic investigation, learned routing, and other techniques are means, not goals or fixed architectural limits.
+- Token-use minimization, fewer model calls, shorter agentic investigations, and faster indexing are **not goals**. Do not sacrifice result quality or artifact coverage to optimize them. Search-response latency is the speed requirement; background preparation and investigation time are not substitutes for that metric.
+- Agentic investigation exists so an agent can reason about which artifacts need review, what evidence to inspect, and when it has enough evidence. Search candidates are leads, not a mandatory reading list. Large documents, scripts, and complicated artifacts are important investigation targets, not grounds for exclusion.
+- Judge changes by the relevance of the highest-ranked results and search-response latency. Skipped investigations, lower token counts, shorter indexing runs, and passing implementation tests do not establish product improvement.
+- Existing implementation limits and architectural choices are revisable means. When they obstruct this goal, identify and change them rather than redefining the goal to fit them. This section governs product tradeoffs throughout this repository; safety, authorization, and credential handling remain operational constraints, not competing product goals.
+
 ## Before editing
 
 1. Read `README.md`, `CONTRIBUTING.md`, and `memory.md`.
