@@ -2,10 +2,24 @@
 
 Status: approved design, including the user-approved benchmark amendments recorded in [#67](https://github.com/stepanov1975/hermes-local-knowledge/issues/67). Implementation proceeds only under separately authorized tickets; scheduling and production deployment require separate authorization. This document is the canonical design; [the summary](autonomous-development-lab-summary.md) is a shorter reading aid.
 
-The current continuation authorizes ticket #70 source changes and controlled
-interruption/recovery proofs only. It does not authorize another real model
-trial, resuming the original paused campaign, a public push, scheduling, or any
-production change.
+## Implementation and remaining acceptance
+
+The implementation for #65–#71, including recovery, retention and reviewer-evidence
+corrections, was merged in [PR #72](https://github.com/stepanov1975/hermes-local-knowledge/pull/72)
+and is included in v0.5.6 (`bfb615a20601109f487190faadad3af0d3b8ba58`).
+Tickets #65–#70 are closed. [#71](https://github.com/stepanov1975/hermes-local-knowledge/issues/71)
+remains open for a separately authorized real prepared-campaign
+agent/evaluation/review pilot against the corrected implementation. Earlier
+controlled proofs and rejected real reviews are historical evidence, not fresh
+model validation of the merged corrections. A natural quality win is not required
+to demonstrate a functioning cycle; a neutral or rejected candidate must leave
+the incumbent unchanged.
+
+Use the [pilot-readiness checklist](autonomous-lab-hourly.md#remaining-real-pilot-acceptance)
+before requesting that run. Merged source and passing offline checks do not
+authorize model dispatch, resuming an old campaign, notification delivery or
+cleanup of historical evidence. Recurring activation and production deployment
+remain separate approval gates after pilot acceptance.
 
 ## Purpose
 

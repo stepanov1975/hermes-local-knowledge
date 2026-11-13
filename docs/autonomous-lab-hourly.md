@@ -6,6 +6,53 @@ campaign. Use a separately approved campaign and the trusted controller checkout
 The [manual cycle](autonomous-lab-manual-cycle.md) retains its model, disk,
 recovery, scoring and promotion gates. Lab promotion is not deployment.
 
+## Remaining real-pilot acceptance
+
+Implementation and offline corrections are merged in PR #72 and included in
+v0.5.6. Ticket #71 remains open: historical process/Docker tests, confirmed
+notification delivery and paused single-fire scheduling prove their respective
+controlled paths, not a fresh model-backed cycle of the corrected implementation.
+Historical rejected reviews remain rejected; do not rewrite them as approval.
+
+Prepare the following evidence before seeking authorization for one real pilot:
+
+- Record the exact clean controller commit and explicit interpreter/import
+  provenance. Keep the deliberately pinned initial incumbent separate from
+  controller HEAD and the installed production plugin.
+- Verify the existing immutable runtime image and approved corpus, coverage
+  policy, benchmark, development export and composite-identity pins. Validate
+  them with the real coverage-aware loader; do not regenerate questions,
+  resnapshot live sources, recompute expected pins or expose validation cases to
+  implementation/review workers.
+- Read campaign status without mutation using `scripts.lab_experiment status`
+  and `scripts.lab_automation status`. Inspect exact worker/owned-resource and
+  request/wire/response evidence before any launch. Unknown ownership or
+  unanswered inference blocks a new run; an idle controller alone proves neither
+  settlement nor permission to replay.
+- Preserve the original campaigns, reports and historical failure latches.
+  Prepare a separately identified private pilot record/campaign against the same
+  approved inputs; do not silently resume or clear the old campaign's blockers.
+  Verify available disk and lab-only authentication/shared-grant isolation
+  without making a throwaway inference or copying production credentials.
+- Obtain explicit authorization for the one model-backed cycle. Keep all timers
+  disabled, record the pre-dispatch identity durably and arrange a final manual
+  pause. Notification dispatch and disposal of historical evidence are not
+  implied by readiness inspection.
+
+After the authorized run, verify actual implementation/evaluation/review evidence,
+returned usage (missing means unknown), exact candidate/check/packet bindings,
+controller-owned scores, report publication and exact-resource cleanup. Audit the
+real reviewer verdict rather than synthesizing clearance or injecting scores.
+A genuine no-change or rejected outcome is valid functional evidence when its
+required path completed correctly; it is not approval of an unexercised review
+path or a claim of improved ranking. A natural quality win is not required.
+
+Read back the final manual pause, pending state, unchanged frozen inputs and
+original campaigns, and correct incumbent decision. Only then assess #71's pilot
+acceptance. Unattended hourly/notifier activation requires a separate user
+decision; production deployment requires its own approval. None of the commands
+below grants these permissions.
+
 ## Explicit controls
 
 Use the approved interpreter and lab-only environment described in the manual.

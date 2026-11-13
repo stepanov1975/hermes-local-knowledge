@@ -209,7 +209,22 @@ reachability. Separate lab-only model authentication and real Luna/Sol execution
 must pass before model-backed stages can be considered complete. Never put model
 credentials in an image, corpus, public issue, report or chat.
 
-## Evidence-grounded synthetic benchmark preparation (#67)
+## Historical universal-five preparation protocol (#67)
+
+**Historical protocol, not the completed campaign's current freeze contract.**
+Ticket #67 is closed under its approved source-appropriate coverage and
+optional-Luna amendments: 1,742 origins, 8,672 accepted cases, 5,208 development
+and 3,464 validation cases, with sparse/empty-origin exceptions disclosed.
+The canonical [design](autonomous-development-lab.md) and
+[ADR 0001](adr/0001-autonomous-lab-boundaries.md) define the accepted quota and
+partition rules; the [coverage-aware evaluator](autonomous-lab-evaluator.md)
+documents the actual consumer and pinned input format.
+
+The commands and v6 rules below describe the preserved universal-five preparation
+implementation and its historical receipts, not instructions to regenerate or
+refreeze the completed coverage-aware benchmark. Its older validators remain
+unchanged and must not be substituted for the coverage-aware loader. A new
+preparation campaign or model dispatch requires separate authorization.
 
 `python -m scripts.lab_benchmark` is a trusted-controller-only preparation CLI,
 not a scoring engine, implementation worker, daemon, scheduler or production
@@ -404,6 +419,7 @@ Preserve the prior campaign and its exact source revision rather than editing la
 or their original bound plans. Calibration controls are diagnostic AI evidence,
 not human gold, blind holdout accuracy, or permission to import old labels. This
 trusted controller targets the explicitly selected Alex host; these controller
-paths do not change the reusable plugin's runtime portability. A completed pilot demonstrates the pipeline, not the whole
-1,742-artifact quota; #67 remains open until complete generation and full 3/2
-freeze are actually verified.
+paths do not change the reusable plugin's runtime portability. Under this
+historical universal-five protocol, a completed pilot demonstrated the pipeline,
+not full-corpus completion. The later accepted coverage-aware completion is
+recorded above; it is not a universal-five freeze.
