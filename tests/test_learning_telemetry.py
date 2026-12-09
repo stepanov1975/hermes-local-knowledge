@@ -15,7 +15,8 @@ from hermes_local_knowledge.config import Config, IndexSettings
 @pytest.mark.parametrize("body_size", [1300000, 4194176], ids=["megabyte", "near-scan-limit"])
 def test_large_content_metadata_only(tool: str, marker: str, body_size: int) -> None:
     # skill_view is uncapped; read_file's character cap is host configurable.
-    raw = json.dumps({"success": True, marker: "/synthetic/SKILL.md",
+    source_path = str(Path(Path.cwd().anchor) / "synthetic" / "SKILL.md")
+    raw = json.dumps({"success": True, marker: source_path,
                       "content": "private body " + "x" * (body_size - 13)})
     assert len(raw) <= observer.MAX_CONTENT_SCAN_CHARS
     if body_size == 4194176:
@@ -23,7 +24,7 @@ def test_large_content_metadata_only(tool: str, marker: str, body_size: int) -> 
     payload = {"tool_name": tool}
     observer.project_result(payload, raw, False)
     assert payload["status"] == "success"
-    expected = {"success": True, marker: "/synthetic/SKILL.md"} if tool == "skill_view" else {"success": True, "content": ""}
+    expected = {"success": True, marker: source_path} if tool == "skill_view" else {"success": True, "content": ""}
     assert json.loads(payload["result"]) == expected
     assert "private body" not in json.dumps(payload)
     # Larger valid bodies do not excuse a malformed complete envelope.
