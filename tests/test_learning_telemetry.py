@@ -31,6 +31,47 @@ def test_large_content_metadata_only(tool: str, marker: str, body_size: int) -> 
     assert payload["status"] == "unknown"
 
 
+@pytest.mark.parametrize("fields,has_source", [
+    ({"skill_dir": "absolute"}, True),
+    ({"skill_dir": "relative"}, False),
+    ({"skill_dir": "absolute", "path": "atlas/OTHER.md"}, False),
+    ({"skill_dir": "absolute", "path": "other/SKILL.md"}, False),
+    ({"file": "references/restore.md", "skill_dir": "absolute"}, False),
+    ({"content_returned": False, "skill_dir": "absolute"}, False),
+])
+def test_hermes_1_skill_view_uses_only_verified_source_metadata(
+    tmp_path: Path, fields: dict[str, str | bool], has_source: bool,
+) -> None:
+    skill_dir = tmp_path / "atlas"
+    raw = {"success": True, "path": "atlas/SKILL.md", "content": "x" * 1_300_000, **fields}
+    if raw["skill_dir"] == "absolute":
+        raw["skill_dir"] = str(skill_dir)
+    payload = {"tool_name": "skill_view"}
+    observer.project_result(payload, json.dumps(raw), False)
+    assert payload["status"] == "success"
+    assert json.loads(payload["result"]) == {
+        "success": True, "_source_path": str(skill_dir / "SKILL.md") if has_source else "",
+    }
+    assert payload.get("_result_diagnostic") == (None if has_source else "skill_source_unavailable")
+
+
+def test_missing_skill_source_is_diagnostic_not_a_tool_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = Config(tmp_path / "source", tmp_path / "profile", tmp_path / "state", IndexSettings())
+    monkeypatch.setattr(observer, "resolve_config", lambda: cfg)
+    monkeypatch.setattr(observer.okf, "_tool_metadata", lambda name: ("skills", {}))
+    queue = observer.Observer(lambda kind, **payload: None)
+    raw = '{"success":true,"file":"references/restore.md","content":"fixture"}'
+    try:
+        assert queue.middleware({}, lambda args: raw, tool_name="skill_view") == raw
+        assert queue.drain(5)
+    finally:
+        assert queue.close(5)
+    report = telemetry._usage_report(cfg.source_root, days=7, limit=5,
+                                     usage_db_path=cfg.state_dir / "usage.sqlite")
+    counts = report["observer_diagnostics"]["counts"]
+    assert counts["skill_source_unavailable"] == counts["outcome_success"] == 1
+
+
 def test_durable_diagnostics_scope_and_event_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = Config(tmp_path / "source", tmp_path / "profile", tmp_path / "state", IndexSettings())
     monkeypatch.setattr(observer, "resolve_config", lambda: cfg)

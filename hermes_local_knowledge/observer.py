@@ -20,6 +20,7 @@ from typing import Any
 
 from . import okf, shadow, shadow_hooks, telemetry
 from .config import _OBSERVER_CONFIG, resolve_config
+from .implicit import _skill_view_source_path
 
 logger = logging.getLogger(__name__)
 IDENTITY = ("session_id", "task_id", "turn_id", "api_request_id", "tool_call_id")
@@ -209,7 +210,9 @@ def project_result(payload: dict[str, Any], result: Any, failed: bool) -> None:
         if isinstance(receipt, int) and not isinstance(receipt, bool) and receipt > 0:
             selected["usage_event_id"] = receipt
         if payload["tool_name"] == "skill_view" and parsed.get("success") is True:
-            selected["_source_path"] = _text(parsed.get("_source_path"), 4096)
+            selected["_source_path"] = _text(_skill_view_source_path(parsed), 4096)
+            if not selected["_source_path"]:
+                payload["_result_diagnostic"] = "skill_source_unavailable"
         if payload["tool_name"] == "read_file" and isinstance(parsed.get("content"), str):
             selected["content"] = ""
     payload["result"] = json.dumps(selected)
@@ -366,9 +369,12 @@ class Observer:
                         if scope is not None and scope.promotion is not None:
                             payload["_promotion"] = scope.promotion
                         project_result(payload, result, failed)
+                        diagnostic = payload.pop("_result_diagnostic", None)
                         if payload["status"] == "unknown":
                             self._notice("result_unknown", slot)
-                            self._notice(payload.pop("_result_diagnostic"), slot)
+                            self._notice(diagnostic, slot)
+                        elif diagnostic:
+                            slot.context.run(self._count, diagnostic)
                 except Exception:
                     payload = None
                     self._notice("result_projection_error", slot)

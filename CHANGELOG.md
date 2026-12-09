@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.7] - 2026-12-09
+
+### Fixed
+
+- Declare the existing tool-execution middleware so Hermes Agent 1.0.0 accepts the plugin during validation. Older hosts still use the best-effort post-tool hook when middleware is unavailable.
+- Restore implicit feedback from local `skill_view` loads on Hermes 1.0.0 using the source directory and path returned by the host. Linked-file replies without an exact source path are not credited.
+
+[0.5.7]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.5.6...v0.5.7
+
 ## [0.5.6] - 2026-11-13
 
 ### Added

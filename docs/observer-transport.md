@@ -176,6 +176,8 @@ capability detection is not a claim that every older release has been verified.
 
 ## Verification
 
+On Hermes 1.0.0 the manifest declares `tool_execution` explicitly. `post_tool_call` stays declared for older hosts, so validation may warn that the legacy hook was not registered. Only one capture path is active. A directory-backed `skill_view` can establish consumption using the host-returned absolute `skill_dir` and matching `SKILL.md` path. Linked-file results with no source root, unchanged stubs, and other replies without an exact source remain ineligible for implicit feedback. Successful replies without sufficient source evidence increment `skill_source_unavailable` in the detailed observer report; they are still successful tool calls.
+
 `tests/test_observer.py` exercises parallel execution, original object/exception
 semantics, queue bounds and draining, replay, copied contexts and resolved config,
 consumer failure, privacy projections, implicit get/file/skill attribution, OKF
@@ -189,7 +191,8 @@ PYTHONDONTWRITEBYTECODE=1 python -S tests/official_observer_smoke.py \
   /path/to/official-hermes /path/to/dependency-site-packages /path/to/private-home
 ```
 
-Use a clean environment without credentials. Verify the official Git commit and
+Use a clean environment without credentials. For Hermes 1.0.0, pin the checkout
+to `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`. Verify the official Git commit and
 clean status before and after. The script blocks network and child-process calls,
 uses synthetic provider messages (no inference), exercises direct/deferred calls
 and a six-call direct batch, compares all five IDs, and checks imported module

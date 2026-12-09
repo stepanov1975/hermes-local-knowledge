@@ -1,7 +1,7 @@
 """Offline real-AIAgent smoke for an explicitly supplied unmodified host checkout.
 
 Run with Python -S; arguments: official-source dependency-site-packages private-home.
-The host source must be official v2026.9.14 (345cd2b); verify Git externally.
+Use an unmodified official Hermes release (see docs/observer-transport.md).
 This script blocks socket connections and child processes, not a general sandbox.
 """
 from __future__ import annotations
@@ -57,7 +57,7 @@ def main() -> None:
         def downstream(values: Any) -> Any:
             result = next_call(values)
             if metadata.get("tool_name") in {"read_file", "skill_view"}:
-                projected_sizes[metadata["tool_name"]] = len(result)
+                projected_sizes.setdefault(metadata["tool_name"], len(result))
             return result
         return downstream(args)
 
@@ -89,8 +89,9 @@ def main() -> None:
             messages: list[Any] = []
             agent._execute_tool_calls(SimpleNamespace(tool_calls=[call], content=None), messages, ids["task_id"])
             assert json.loads(messages[-1]["content"])["success"] is True
+        # Distinct requests exercise parallel dispatch without triggering the host's repeat-call guard.
         calls = [SimpleNamespace(id=f"parallel-{i}", type="function", function=SimpleNamespace(
-            name="knowledge_search", arguments=json.dumps({"query": "Atlas restore runbook"})))
+            name="knowledge_search", arguments=json.dumps({"query": "Atlas restore runbook", "limit": i + 1})))
             for i in range(6)]
         messages = []
         agent._execute_tool_calls(SimpleNamespace(tool_calls=calls, content=None), messages, ids["task_id"])
@@ -142,7 +143,8 @@ def main() -> None:
 
         authority = CellAuthority(ids["task_id"])
         for offset, dispatch in enumerate((_default_dispatch(ids["task_id"]), authority.dispatch), 2):
-            raw = dispatch("read_file", {"path": str(source / "docs/atlas.md"), "offset": offset})
+            # Large-result projection is covered above; these reads isolate attribution.
+            raw = dispatch("read_file", {"path": str(source / "docs/atlas.md"), "offset": offset, "limit": 1})
             result = json.loads(raw)
             assert not result.get("error") and isinstance(result.get("content"), str)
         authority.retire()

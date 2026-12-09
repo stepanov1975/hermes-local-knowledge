@@ -1832,6 +1832,7 @@ def test_package_entrypoint_manifest_and_bundled_skill_contract(tmp_path: Path) 
         return values
 
     assert manifest_list("provides_tools") == EXPECTED_TOOL_ORDER
+    assert manifest_list("provides_middleware") == ["tool_execution"]
     assert manifest_list("provides_hooks") == [
         "pre_llm_call",
         "post_tool_call",
