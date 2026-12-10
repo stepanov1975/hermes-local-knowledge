@@ -1,5 +1,5 @@
 name: local_knowledge
-version: 0.5.6
+version: 0.5.7
 description: "Native Hermes tools for a configurable local capability index: search/get/neighbors plus local usage feedback/reporting."
 author: Alex Stepanov
 kind: standalone
@@ -14,3 +14,5 @@ provides_hooks:
   - post_tool_call
   - on_session_end
   - on_session_finalize
+provides_middleware:
+  - tool_execution

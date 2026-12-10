@@ -123,13 +123,29 @@ def _result_payload(result: Any) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _skill_view_source_path(payload: Mapping[str, Any]) -> str:
+    if payload.get("success") is not True or payload.get("content_returned") is False:
+        return ""
+    source_path = payload.get("_source_path")
+    if isinstance(source_path, str) and Path(source_path).is_absolute():
+        return source_path
+    # Hermes 1.0 reports the resolved directory and relative path on local
+    # directory-skill loads. Linked-file replies do not identify their root.
+    directory, path = payload.get("skill_dir"), payload.get("path")
+    if ("file" not in payload and isinstance(payload.get("content"), str)
+            and isinstance(directory, str) and Path(directory).is_absolute()
+            and isinstance(path, str) and Path(path).name == "SKILL.md"
+            and Path(path).parent.name == Path(directory).name):
+        return str(Path(directory) / "SKILL.md")
+    return ""
+
+
 def _file_consumer_path(tool_name: str, args: Mapping[str, Any], result: Any) -> str:
     payload = _result_payload(result)
     if payload is None:
         return ""
     if tool_name == "skill_view":
-        source_path = payload.get("_source_path")
-        return str(source_path).strip() if payload.get("success") is True and source_path else ""
+        return _skill_view_source_path(payload)
     if tool_name == "read_file":
         path = args.get("path")
         if not isinstance(payload.get("content"), str) or not isinstance(path, str) or not path:

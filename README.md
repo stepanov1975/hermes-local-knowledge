@@ -60,6 +60,8 @@ Only a recent search from the same Hermes session, task, and turn is eligible. `
 
 ### Hermes compatibility
 
+Local Knowledge 0.5.7 supports [Hermes Agent 1.0.0](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0). On an unmodified Linux source installation, we verified plugin validation, native lookup, tool observation, and startup of all three worker commands with no queued model work. No model-backed generation or desktop bundle was tested.
+
 Version 0.5.4 supports Hermes v0.23.0's managed runtime: detached OKF and routing workers resolve the bootstrap-aware command from the launcher belonging to the loaded host, rather than relying on raw Python or a different `hermes` on `PATH`. The release was checked against unmodified official v0.23.0 source for native search/get registration and empty-queue startup of all three worker roles, alongside the legacy PyPI Hermes 0.19.0 test suite. The official-host check verifies loader/worker compatibility, not a fresh full host dependency installation or model-backed generation.
 
 Legacy Python/venv hosts retain their module-based worker command. A missing or broken managed launcher is reported without silently falling back to a command that cannot load that host. No Hermes core patch is required.
@@ -67,16 +69,16 @@ Legacy Python/venv hosts retain their module-based worker command. A missing or 
 Install and enable the directory plugin:
 
 ```bash
-hermes plugins install https://github.com/stepanov1975/hermes-local-knowledge.git --enable
+hermes plugins install https://github.com/stepanov1975/hermes-local-knowledge.git --enable --yes-deps
 ```
 
 An SSH URL is also supported on hosts with GitHub SSH access:
 
 ```bash
-hermes plugins install git@github.com:stepanov1975/hermes-local-knowledge.git --enable
+hermes plugins install git@github.com:stepanov1975/hermes-local-knowledge.git --enable --yes-deps
 ```
 
-The Python package exposes the `local_knowledge = hermes_local_knowledge.plugin` entry point for environments that install plugins into Hermes' Python environment.
+On older Hermes versions without `--yes-deps`, omit that flag. The Python package exposes the `local_knowledge = hermes_local_knowledge.plugin` entry point for environments that install plugins into Hermes' Python environment.
 
 If updating to v0.4.14 caused Hermes' plugin scan to disable the plugin, update to v0.4.15 and then re-enable the reviewed plugin once:
 
