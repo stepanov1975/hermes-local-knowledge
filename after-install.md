@@ -45,12 +45,11 @@ The namespaced plugin skill `local_knowledge:local-knowledge-router` is availabl
 
 ## 4. Configure source and state
 
-Use a high-signal local operations/customization tree as `source_root`; runtime skills, cron jobs, and MCP configuration are still read separately from `$HERMES_HOME`. Keep `state_dir` outside source control.
+Use a high-signal local operations/customization tree as `source_root`; runtime skills, cron jobs, and MCP configuration are still read separately from `$HERMES_HOME`. Leave `state_dir` unset so each agent uses its own `$HERMES_HOME/local_knowledge`, even when agents share the same source tree. Do not use a process-wide `LOCAL_KNOWLEDGE_STATE_DIR` for multiple agents.
 
 ```yaml
 local_knowledge:
   source_root: ~/repos/local-operations
-  state_dir: ~/.hermes/local_knowledge
   custom_skill_dirs: [custom_skills]
   script_dirs: [scripts, hermes_home/scripts]
   include_markdown_docs: true
@@ -68,7 +67,6 @@ CLI-safe scalar/list form:
 
 ```bash
 hermes config set local_knowledge.source_root "$HOME/repos/local-operations"
-hermes config set local_knowledge.state_dir "$HOME/.hermes/local_knowledge"
 hermes config set local_knowledge.custom_skill_dirs custom_skills
 hermes config set local_knowledge.script_dirs scripts,hermes_home/scripts
 hermes config set local_knowledge.include_markdown_docs true
@@ -86,7 +84,7 @@ hermes local-knowledge doctor --json
 hermes local-knowledge doctor --rebuild --query "backup runbook"
 ```
 
-The doctor treats a missing/outdated router skill and disabled automatic OKF generation as nonfatal warnings. Resolve them or report the deliberate choice before calling installation complete.
+The doctor treats a shared profile state directory, a missing/outdated router skill, and disabled automatic OKF generation as nonfatal warnings. Resolve them or report the deliberate choice before calling installation complete. For cloned agents, see [Multiple agents](README.md#multiple-agents).
 
 From an unregistered source checkout, use:
 
