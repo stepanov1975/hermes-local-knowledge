@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import sys
 from dataclasses import FrozenInstanceError, fields, is_dataclass
 from pathlib import Path
@@ -394,9 +395,10 @@ def test_explicit_profile_inline_maps_honor_disable_flags(
 def test_inline_section_preserves_paths_lists_and_unspecified_defaults(tmp_path: Path) -> None:
     hermes_home = tmp_path / "explicit-home"
     source_root = tmp_path / "source, with # punctuation"
+    quoted_source = json.dumps(str(source_root), ensure_ascii=False)
     write_config(
         hermes_home,
-        'local_knowledge: {source_root: "' + str(source_root) + '", '
+        f"local_knowledge: {{source_root: {quoted_source}, "
         "known_entities: [Hermes, GitHub], okf: {auto_generate: false}, "
         "implicit_feedback: {min_confirmations: 3},}\n",
     )

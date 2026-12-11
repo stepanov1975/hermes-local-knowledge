@@ -5,7 +5,6 @@ import os
 import argparse
 from pathlib import Path
 
-import hermes_constants  # type: ignore[import-untyped]
 import pytest
 
 from hermes_local_knowledge import cli as lci_cli
@@ -101,6 +100,7 @@ def test_doctor_warns_about_process_wide_state_override(
 def test_doctor_matches_resolved_paths_in_peer_configs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], setting: str,
 ) -> None:
+    hermes_constants = pytest.importorskip("hermes_constants")
     base = tmp_path / ".hermes"
     clone = base / "profiles" / "clone"
     clone.mkdir(parents=True)
