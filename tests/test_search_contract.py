@@ -72,7 +72,8 @@ def test_search_collects_beyond_three_hundred_rows_and_filters_type_before_limit
         limit=1,
         artifact_type="script",
     )
-    assert target.id not in {row["id"] for row in unfiltered}
+    # A script is no longer hidden behind 321 equally relevant skills.
+    assert target.id in {row["id"] for row in unfiltered}
     assert [row["id"] for row in filtered] == [target.id]
 
 
@@ -380,7 +381,12 @@ def test_entity_provenance_rejects_body_only_and_partial_multiword_labels(
     target: Artifact,
 ) -> None:
     db = build_fixture_index(tmp_path / name, monkeypatch, [baseline, target])
-    assert [row["id"] for row in index_owner.search_index(db, query, limit=2)] == [baseline.id, target.id]
+    request = index_owner._explicit_type_request(query, exact_query=False, type_filter="")
+    assert request is not None
+    target_row = index_owner.get_artifact(db, target.id)
+    assert target_row is not None
+    assert not index_owner._eligible_explicit_target(target_row, request)
+    assert {row["id"] for row in index_owner.search_index(db, query, limit=2)} == {baseline.id, target.id}
 
 
 def test_support_siblings_do_not_share_identity_evidence(
@@ -418,10 +424,15 @@ def test_support_siblings_do_not_share_identity_evidence(
         ),
     ]
     db = build_fixture_index(tmp_path, monkeypatch, rows)
-    assert [row["id"] for row in index_owner.search_index(db, "orchid backup docs", limit=4)] == [
-        owner.id,
-        "skill-support:orchid:baseline",
-    ]
+    request = index_owner._explicit_type_request("orchid backup docs", exact_query=False, type_filter="")
+    assert request is not None
+    for row_id in ("skill-support:orchid:baseline", "skill-support:orchid:identity"):
+        row = index_owner.get_artifact(db, row_id)
+        assert row is not None
+        assert not index_owner._eligible_explicit_target(row, request)
+    results = index_owner.search_index(db, "orchid backup docs", limit=5)
+    assert len(results) == 4  # All matching leaves survive; no forced family truncation.
+    assert {row["id"] for row in results} == {row.id for row in rows}
 
 
 def test_two_eligible_families_preserve_exact_baseline(
@@ -526,7 +537,8 @@ def test_explicit_promotion_is_prefix_consistent_past_candidate_boundaries(
     ]
     assert ids[0] == ids[2][:1]
     assert ids[1] == ids[2][:5]
-    assert ids[0] == (["skill:baseline"] if ambiguous else ["runbook:zz-target"])
+    # Equal-evidence peers no longer veto an explicit request for this type.
+    assert ids[0] == ["runbook:zz-target"]
 
 
 def test_search_uses_one_readonly_connection_and_transaction(
@@ -637,11 +649,52 @@ def test_support_promotion_is_stable_and_preserves_diversity(
         ),
     ]
     db = build_fixture_index(tmp_path, monkeypatch, rows)
-    assert [row["id"] for row in index_owner.search_index(db, "orchid backup docs", limit=8)] == [
-        orchid,
-        "skill-support:orchid:target",
-        "runbook:unrelated",
-        "skill:baseline",
-        lotus,
-        "skill-support:lotus:b",
+    results = index_owner.search_index(db, "orchid backup docs", limit=8)
+    assert results[0]["id"] == "skill-support:orchid:target"
+    assert len(results) == 8
+    assert {row["id"] for row in results} == {row.id for row in rows}
+    assert results[:3] == index_owner.search_index(db, "orchid backup docs", limit=3)
+
+
+def test_partial_capability_evidence_beats_strict_incidental_body_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Synthetic task: inspect the application's database snapshots. The generic
+    # skill mentions every word, but its title/summary describe a different job.
+    rows = [
+        Artifact(id="skill:generic", type="skill", title="General maintenance",
+                 path="skills/maintenance", summary="Host maintenance checklist",
+                 search_text="orchid database snapshot location"),
+        Artifact(id="runbook:orchid", type="runbook", title="Orchid database snapshots",
+                 path="apps/orchid.md", summary="Locate and inspect Orchid database snapshots",
+                 triggers=["database snapshots"], search_text="orchid database snapshots"),
     ]
+    db = build_fixture_index(tmp_path, monkeypatch, rows)
+    results = index_owner.search_index(db, "orchid database snapshot location")
+    assert results[0]["id"] == "runbook:orchid"
+    assert {row["id"] for row in results} == {row.id for row in rows}
+
+
+def test_type_hint_does_not_promote_irrelevant_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [
+        Artifact(id="script:orchid-cache", type="script", title="Orchid cache cleaner",
+                 path="scripts/cache.py", summary="Clear application caches",
+                 search_text="orchid cache script"),
+        Artifact(id="runbook:orchid-backup", type="runbook", title="Orchid database backup",
+                 path="apps/orchid-backup.md", summary="Database backup and restore procedure",
+                 search_text="orchid database backup restore"),
+    ]
+    db = build_fixture_index(tmp_path, monkeypatch, rows)
+    assert index_owner.search_index(db, "orchid database backup script")[0]["id"] == "runbook:orchid-backup"
+
+
+def test_exact_id_is_literal_and_type_filter_is_authoritative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [artifact("doc:orchid", "doc", "Orchid"), artifact("skill:orchid", "skill", "Orchid")]
+    db = build_fixture_index(tmp_path, monkeypatch, rows)
+    assert index_owner.search_index(db, "doc:orchid")[0]["id"] == "doc:orchid"
+    filtered = index_owner.search_index(db, "doc:orchid", artifact_type="skill")
+    assert filtered == []  # Conflicting hard constraints must not become fuzzy lookup.

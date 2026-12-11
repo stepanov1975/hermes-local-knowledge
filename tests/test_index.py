@@ -677,7 +677,7 @@ def test_success_removes_only_dirty_tokens_covered_at_build_start(
     assert (marker / "arrived-during-build").is_file()
 
 
-def test_all_sql_candidate_paths_share_artifact_type_priority(tmp_path: Path) -> None:
+def test_sql_candidate_ties_are_stable_without_type_priority(tmp_path: Path) -> None:
     expected_types = [
         "skill",
         "script",
@@ -713,19 +713,18 @@ def test_all_sql_candidate_paths_share_artifact_type_priority(tmp_path: Path) ->
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
         with connection:
-            # Keep the FTS rank tied so type priority is the observable secondary order.
+            # Keep the FTS rank tied so ID is the observable secondary order.
             connection.execute("UPDATE artifact_fts SET type='shared'")
         candidates = {
             "fts": index._query_fts_rows(connection, "quartz", 20, ""),
             "identity": index._query_identity_rows(connection, ["shared", "alpha"], 20, ""),
-            "metadata": index._query_metadata_rows(connection, ["quartz", "inventory"], 20, ""),
         }
 
     for rows in candidates.values():
-        assert [str(row["type"]) for row in rows] == expected_types
+        assert [str(row["id"]) for row in rows] == sorted(a.id for a in artifacts)
 
 
-def test_candidate_union_uses_one_ranker_then_parent_lifting_and_diversity(
+def test_candidate_union_keeps_precise_leaves_and_all_useful_siblings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -805,8 +804,8 @@ def test_candidate_union_uses_one_ranker_then_parent_lifting_and_diversity(
     assert support_only
     assert {row["type"] for row in support_only} == {"skill_support_doc"}
     lifted = index.search_index(db_path, "needle phrase", limit=5)
-    assert lifted[0]["id"] == "skill:alpha"
-    assert len([row for row in lifted if row["type"] == "skill_support_doc"]) == 1
+    assert lifted[0]["id"] == "skill-support:alpha:one"
+    assert {row["id"] for row in lifted} == {"skill-support:alpha:one", "skill-support:alpha:two"}
     quoted = index.search_index(db_path, '"needle phrase"', limit=5)
     assert quoted
     assert quoted[0]["type"] == "skill_support_doc"

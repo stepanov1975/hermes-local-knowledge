@@ -54,19 +54,14 @@ The retrieval design therefore remains deterministic and hybrid:
 2. Collection derives routing-safe metadata and identifier terms.
 3. Identity/metadata candidates complement FTS.
 4. One final rank key applies narrow intent and identity signals.
-5. Exact/quoted, filter, parent-lifting, and diversity rules remain explicit.
+5. Exact/quoted and filter constraints stay explicit; parents are not prepended and family diversity is soft.
 
 An LLM/neural ranker is not justified without a larger labeled corpus and offline evidence that it improves current behavior without regressing known-good queries.
 
 ### Ranking invariants
 
-- Strong identity evidence requires an exact compact identity or all non-routing identity terms in ID/title/basename/path. Partial filename overlap must not beat fuller conceptual evidence.
-- Operational promotion applies only when the query asks for script, cron/job, MCP, or wrapper artifacts and the candidate satisfies the relevant domain terms. It is not global type promotion.
-- Query-terminal runbook, skill, document/reference, and memory intent is a separate conservative transformation over one immutable legacy baseline from one SQLite read snapshot. A target qualifies only with a complete configured entity label in its own ID/title/path and a distinct topic term; body-only and sibling-derived identity never qualify. Resolve family ambiguity across the complete index independently of output limit, then stably move only the exact target and its owner while preserving unrelated order.
-- Script-only queries protect strict skill/support-document hits. Cron/MCP candidates must not leapfrog same-domain prose on weak overlap.
-- Pure quoted queries stay strict. Quoted phrases preserve phrase order and do not trigger parent lifting or operational promotion.
-- An explicit `artifact_type` filter returns only that type.
-- Support-document diversity is global after candidate combination, capped per parent, and keeps the owning skill visible when appropriate.
+- Unquoted search ranks a bounded union of strict, relaxed FTS and identity candidates by shared lexical, identity, coverage and entity evidence. Operational and terminal type intent are limited bonuses, never hard ordering tiers. Exact IDs and explicit type filters remain hard constraints; pure quoted phrases remain strict, mixed quoted queries retain strict-first phrase-preserving fallback.
+- Do not prepend parents or discard support siblings. Owners remain available through relationships; soft family penalties diversify comparable results without leaving pages underfilled. Deterministic ID ties and limit-independent candidate breadth preserve unquoted result prefixes. The former terminal stable-move/unchanged-unrelated-order policy is retired.
 
 ## Privacy and source rationale
 

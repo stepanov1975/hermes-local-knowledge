@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.3b9] - 2026-09-23
+
+### Changed
+
+- Rank a shared bounded candidate pool by relevance rather than rigid retrieval lanes and global artifact-type priority; preserve exact IDs, quoted phrases and explicit type filters.
+- Let precise support documents outrank generic owners and replace the hard sibling cap with soft diversity, so useful sibling results can fill the page.
+- Reuse indexed capability evidence without online model calls; keep feedback-assisted routing separate and unchanged.
+
+[0.5.3b9]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.5.3b8...v0.5.3b9
+
 ## [0.5.3b8] - 2026-09-23
 
 ### Added

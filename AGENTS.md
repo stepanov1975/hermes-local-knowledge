@@ -56,8 +56,8 @@ The only goal of Local Knowledge is **fast search responses with high-quality, r
 
 - Route to whole artifacts; do not introduce chunk RAG without an explicit design change.
 - FTS is the primary broad-recall path. Deterministic identity/metadata retrieval is complementary, not a replacement.
-- Operational type promotion is narrow and query-gated. Quoted searches, explicit `artifact_type` filters, skill-parent lifting, and global per-parent support-doc diversity must retain their documented behavior.
-- Query-terminal artifact-type promotion uses one SQLite read snapshot and one immutable legacy baseline. Eligibility is limit-independent across the complete index, requires a complete configured entity label in the exact target's ID/title/path plus a distinct topic term, never transfers identity across support siblings, and may only apply one stable target/owner move while preserving every unrelated result's relative order.
+- Unquoted search ranks a bounded union of strict, relaxed FTS and identity candidates by shared lexical, identity, coverage and entity evidence. Operational and terminal type intent are limited bonuses, never hard ordering tiers. Exact IDs and explicit type filters remain hard constraints; pure quoted phrases remain strict, mixed quoted queries retain strict-first phrase-preserving fallback.
+- Do not prepend parents or discard support siblings. Owners remain available through relationships; soft family penalties diversify comparable results without leaving pages underfilled. Deterministic ID ties and limit-independent candidate breadth preserve unquoted result prefixes. The former terminal stable-move/unchanged-unrelated-order policy is retired.
 - Parent-equivalent evaluation only relates a `skill_support_doc` to its owning skill; graph neighbors are not evaluation equivalence.
 - Script search text uses routing-safe metadata, never arbitrary body literals.
 - Environment names may be routing signals. Environment values, MCP credential values, raw tool arguments/output, transcripts, OCR/private document text, and secret-like schema values must not enter indexed or generated artifacts.

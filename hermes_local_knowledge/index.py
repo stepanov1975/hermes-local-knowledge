@@ -39,17 +39,6 @@ SQLITE_REPLACE_ATTEMPTS = 20
 SQLITE_REPLACE_RETRY_SECONDS = 0.05
 DIRTY_MARKER_NAME = "okf_index_dirty"
 FTS_BM25_WEIGHTS = "0.0, 0.2, 6.0, 1.0, 3.0, 2.0, 5.0, 0.4"
-_ARTIFACT_TYPE_PRIORITY_SQL = (
-    "CASE a.type "
-    "WHEN 'skill' THEN 0 "
-    "WHEN 'script' THEN 1 "
-    "WHEN 'cron_job' THEN 2 "
-    "WHEN 'mcp_server' THEN 3 "
-    "WHEN 'memory_doc' THEN 4 "
-    "WHEN 'runbook' THEN 5 "
-    "WHEN 'tool_okf' THEN 6 "
-    "ELSE 7 END"
-)
 _INDEX_BUILD_LOCK_STATE = threading.local()
 _LEGACY_INDEX_BUILD_LOCK_FDS: set[int] = set()
 _SQLITE_INDEX_BUILD_LOCK_CONNECTIONS: dict[int, sqlite3.Connection] = {}
@@ -1042,58 +1031,6 @@ def _portable_basename(value: str) -> str:
     return path_type(clean).name
 
 
-def _identity_match_tier(row: dict[str, Any], terms: Sequence[str]) -> int:
-    if not terms:
-        return 3
-    artifact_id = str(row.get("id") or "")
-    title = str(row.get("title") or "")
-    path = str(row.get("path") or "")
-    path_name = _portable_basename(path)
-    path_stem = Path(path_name).stem
-    compact = "".join(terms)
-    if len(terms) >= 2 and compact:
-        for value in (artifact_id, title, path_name, path_stem):
-            if "".join(_query_terms(value, drop_stopwords=False)) == compact:
-                return 0
-    identity_terms = [term for term in terms if term not in ROUTING_HINT_TERMS]
-    if len(identity_terms) < 2:
-        return 3
-    title_tokens = set(_query_terms(f"{artifact_id} {title}", drop_stopwords=False))
-    basename_tokens = set(_query_terms(f"{path_name} {path_stem}", drop_stopwords=False))
-    path_tokens = set(_query_terms(path, drop_stopwords=False))
-    if _token_hits(title_tokens, identity_terms) == len(identity_terms):
-        return 1
-    if _token_hits(basename_tokens, identity_terms) == len(identity_terms):
-        return 1
-    if _token_hits(path_tokens, identity_terms) == len(identity_terms):
-        return 2
-    return 3
-
-
-def _type_priority(artifact_type: str) -> int:
-    return {
-        "skill": 0,
-        "script": 1,
-        "cron_job": 2,
-        "mcp_server": 3,
-        "memory_doc": 4,
-        "runbook": 5,
-        "tool_okf": 6,
-    }.get(artifact_type, 7)
-
-
-def _requested_operational_types(terms: Sequence[str]) -> set[str]:
-    requested: set[str] = set()
-    term_set = set(terms)
-    if "script" in term_set:
-        requested.add("script")
-    if term_set & {"cron", "job", "jobs"}:
-        requested.add("cron_job")
-    if term_set & {"mcp", "wrapper"}:
-        requested.update({"mcp_server", "script"})
-    return requested
-
-
 @dataclass(frozen=True)
 class _ExplicitTypeRequest:
     artifact_types: frozenset[str]
@@ -1134,85 +1071,15 @@ def _explicit_type_request(
     )
 
 
-def _row_specific_hits(row: dict[str, Any], specific_terms: Sequence[str]) -> int:
-    source = " ".join(
-        [
-            str(row.get("id") or ""),
-            str(row.get("title") or ""),
-            str(row.get("path") or ""),
-            str(row.get("summary") or ""),
-            " ".join(row.get("triggers") or []),
-            " ".join(row.get("entities") or []),
-        ]
-    )
-    return _token_hits(set(_query_terms(source, drop_stopwords=False)), specific_terms)
-
-
-@dataclass(frozen=True)
-class _Candidate:
-    row: dict[str, Any]
-    source_tier: int
-    strict: bool
-
-
-def _operational_tier(candidate: _Candidate, requested: set[str], specific_terms: Sequence[str]) -> int:
-    if not requested:
-        return 0
-    row = candidate.row
-    artifact_type = str(row.get("type") or "")
-    protect_reference = requested == {"script"}
-    hits = _row_specific_hits(row, specific_terms)
-    matches_all = not specific_terms or hits == len(specific_terms)
-    matches_any = not specific_terms or hits > 0
-    if protect_reference and candidate.strict and artifact_type in STRICT_REFERENCE_TYPES:
-        return 0
-    if artifact_type in requested:
-        if protect_reference and matches_any:
-            return 1
-        if not protect_reference and matches_all:
-            return 1
-    if candidate.strict and artifact_type in STRICT_REFERENCE_TYPES and matches_all:
-        return 2
-    if artifact_type in PROSE_ARTIFACT_TYPES:
-        return 3
-    return 4
-
-
-def _rank_key(
-    candidate: _Candidate,
-    terms: Sequence[str],
-    requested_types: set[str],
-    specific_terms: Sequence[str],
-) -> tuple[Any, ...]:
-    """Return the one deterministic ordering key used for every candidate."""
-
-    row = candidate.row
-    high_signal = _high_signal_terms(terms)
-    title_tokens = set(_query_terms(f"{row.get('id', '')} {row.get('title', '')}", drop_stopwords=False))
-    path_tokens = set(_query_terms(str(row.get("path") or ""), drop_stopwords=False))
-    trigger_tokens = set(_query_terms(" ".join(row.get("triggers") or []), drop_stopwords=False))
-    summary_tokens = set(_query_terms(str(row.get("summary") or ""), drop_stopwords=False))
-    entity_tokens = set(_query_terms(" ".join(row.get("entities") or []), drop_stopwords=False))
-    title_hits = _token_hits(title_tokens, terms)
-    return (
-        _operational_tier(candidate, requested_types, specific_terms),
-        candidate.source_tier,
-        _identity_match_tier(row, terms),
-        0 if terms and title_hits == len(terms) else 1,
-        -_token_hits(title_tokens, high_signal),
-        -_token_hits(trigger_tokens, high_signal),
-        -_token_hits(summary_tokens, high_signal),
-        -_token_hits(path_tokens, high_signal),
-        -title_hits,
-        -_token_hits(trigger_tokens, terms),
-        -_token_hits(summary_tokens, terms),
-        -_token_hits(path_tokens, terms),
-        -_token_hits(entity_tokens, terms),
-        _type_priority(str(row.get("type") or "")),
-        float(row.get("rank") or 0.0),
-        str(row.get("title") or ""),
-        str(row.get("id") or ""),
-    )
+def _requested_operational_types(terms: Sequence[str]) -> set[str]:
+    requested: set[str] = set()
+    if "script" in terms:
+        requested.add("script")
+    if set(terms) & {"cron", "job", "jobs"}:
+        requested.add("cron_job")
+    if set(terms) & {"mcp", "wrapper"}:
+        requested.update({"mcp_server", "script"})
+    return requested
 
 
 def _query_fts_rows(
@@ -1229,11 +1096,10 @@ def _query_fts_rows(
     params.append(candidate_limit)
     return connection.execute(
         f"""
-        SELECT a.*, bm25(artifact_fts, {FTS_BM25_WEIGHTS}) AS rank,
-               {_ARTIFACT_TYPE_PRIORITY_SQL} AS type_priority
+        SELECT a.*, bm25(artifact_fts, {FTS_BM25_WEIGHTS}) AS rank
         FROM artifact_fts JOIN artifacts a ON a.id=artifact_fts.id
         WHERE {where}
-        ORDER BY rank, type_priority, a.title, a.id
+        ORDER BY rank, a.id
         LIMIT ?
         """,
         params,
@@ -1268,72 +1134,13 @@ def _query_identity_rows(
     where_params.append(candidate_limit)
     return connection.execute(
         f"""
-        SELECT a.*, 0.0 AS rank, ({" + ".join(score_parts)}) AS metadata_score,
-               {_ARTIFACT_TYPE_PRIORITY_SQL} AS type_priority
+        SELECT a.*, 0.0 AS rank, ({" + ".join(score_parts)}) AS metadata_score
         FROM artifacts a
         WHERE {where}
-        ORDER BY metadata_score DESC, type_priority, a.title, a.id
+        ORDER BY metadata_score DESC, a.id
         LIMIT ?
         """,
         [*score_params, *where_params],
-    ).fetchall()
-
-
-def _query_metadata_rows(
-    connection: sqlite3.Connection,
-    terms: Sequence[str],
-    candidate_limit: int,
-    artifact_type: str,
-) -> list[sqlite3.Row]:
-    candidate_terms = [term for term in _high_signal_terms(terms) if term][:8]
-    if not candidate_terms:
-        return []
-    field_weights = (
-        ("a.id", 5),
-        ("a.title", 5),
-        ("a.path", 4),
-        ("a.triggers_json", 2),
-        ("a.entities_json", 2),
-        ("a.summary", 1),
-    )
-    fields = tuple(field for field, _weight in field_weights)
-    clauses: list[str] = []
-    where_params: list[Any] = []
-    score_parts: list[str] = []
-    score_params: list[Any] = []
-    for term in candidate_terms:
-        like = f"%{term.lower()}%"
-        clauses.append("(" + " OR ".join(f"lower({field}) LIKE ?" for field in fields) + ")")
-        where_params.extend([like] * len(fields))
-        for field, weight in field_weights:
-            score_parts.append(f"CASE WHEN lower({field}) LIKE ? THEN {weight} ELSE 0 END")
-            score_params.append(like)
-    where = "(" + " OR ".join(clauses) + ")"
-    if artifact_type:
-        where += " AND a.type=?"
-        where_params.append(artifact_type)
-    where_params.append(candidate_limit)
-    return connection.execute(
-        f"""
-        SELECT a.*, 0.0 AS rank, ({" + ".join(score_parts)}) AS metadata_score,
-               {_ARTIFACT_TYPE_PRIORITY_SQL} AS type_priority
-        FROM artifacts a
-        WHERE {where}
-        ORDER BY metadata_score DESC, type_priority, a.title, a.id
-        LIMIT ?
-        """,
-        [*score_params, *where_params],
-    ).fetchall()
-
-
-def _query_artifacts_by_type(
-    connection: sqlite3.Connection,
-    artifact_types: Sequence[str],
-) -> list[sqlite3.Row]:
-    placeholders = ", ".join("?" for _ in artifact_types)
-    return connection.execute(
-        f"SELECT a.*, 0.0 AS rank FROM artifacts a WHERE a.type IN ({placeholders}) ORDER BY a.id",
-        list(artifact_types),
     ).fetchall()
 
 
@@ -1343,91 +1150,18 @@ def _support_parent(row: dict[str, Any]) -> str | None:
     return next((str(value) for value in row.get("related") or [] if str(value).startswith("skill:")), None)
 
 
-def _fetch_parents(
-    connection: sqlite3.Connection,
-    artifact_ids: Sequence[str],
-) -> dict[str, dict[str, Any]]:
-    if not artifact_ids:
-        return {}
-    placeholders = ", ".join("?" for _ in artifact_ids)
-    rows = connection.execute(
-        f"SELECT a.*, 0.0 AS rank FROM artifacts a WHERE a.id IN ({placeholders})",
-        list(artifact_ids),
-    ).fetchall()
-    return {str(row["id"]): decode_artifact_row(row) for row in rows}
-
-
-def _select_candidates(
-    candidates: Sequence[_Candidate],
-    *,
-    enforce_support_diversity: bool = True,
-) -> list[_Candidate]:
-    selected: list[_Candidate] = []
-    emitted: set[str] = set()
-    support_counts: dict[str, int] = {}
-    for candidate in candidates:
-        artifact_id = str(candidate.row.get("id") or "")
-        if artifact_id in emitted:
-            continue
-        parent = _support_parent(candidate.row)
-        if parent and enforce_support_diversity:
-            count = support_counts.get(parent, 0)
-            if count >= 1:
-                continue
-            support_counts[parent] = count + 1
-        selected.append(candidate)
-        emitted.add(artifact_id)
-    return selected
-
-
-def _rank_group(
-    connection: sqlite3.Connection,
-    candidates: Sequence[_Candidate],
-    terms: Sequence[str],
-    requested_types: set[str],
-    specific_terms: Sequence[str],
-    *,
-    lift_parents: bool,
-    enforce_support_diversity: bool = True,
-) -> list[_Candidate]:
-    ordered = sorted(
-        candidates,
-        key=lambda candidate: _rank_key(candidate, terms, requested_types, specific_terms),
+def _row_specific_hits(row: dict[str, Any], specific_terms: Sequence[str]) -> int:
+    source = " ".join(
+        [
+            str(row.get("id") or ""),
+            str(row.get("title") or ""),
+            str(row.get("path") or ""),
+            str(row.get("summary") or ""),
+            " ".join(row.get("triggers") or []),
+            " ".join(row.get("entities") or []),
+        ]
     )
-    if not lift_parents:
-        return _select_candidates(
-            ordered,
-            enforce_support_diversity=enforce_support_diversity,
-        )
-    existing = {str(candidate.row.get("id") or ""): candidate for candidate in ordered}
-    missing_parent_ids = list(
-        dict.fromkeys(
-            parent
-            for candidate in ordered
-            if (parent := _support_parent(candidate.row)) and parent not in existing
-        )
-    )
-    parents = _fetch_parents(connection, missing_parent_ids)
-    expanded: list[_Candidate] = []
-    for candidate in ordered:
-        parent = _support_parent(candidate.row)
-        if parent:
-            parent_candidate = existing.get(parent)
-            if parent_candidate is None:
-                parent_row = parents.get(parent)
-                if parent_row is not None:
-                    parent_candidate = _Candidate(
-                        parent_row,
-                        source_tier=candidate.source_tier,
-                        strict=candidate.strict,
-                    )
-            if parent_candidate is not None:
-                expanded.append(parent_candidate)
-        expanded.append(candidate)
-    return _select_candidates(
-        expanded,
-        enforce_support_diversity=enforce_support_diversity,
-    )
+    return _token_hits(set(_query_terms(source, drop_stopwords=False)), specific_terms)
 
 
 def _contains_token_sequence(tokens: Sequence[str], sequence: Sequence[str]) -> bool:
@@ -1439,6 +1173,8 @@ def _contains_token_sequence(tokens: Sequence[str], sequence: Sequence[str]) -> 
 
 
 def _eligible_explicit_target(row: dict[str, Any], request: _ExplicitTypeRequest) -> bool:
+    if row.get("type") not in request.artifact_types:
+        return False
     if _row_specific_hits(row, request.specific_terms) != len(request.specific_terms):
         return False
     identity_fields = (
@@ -1472,193 +1208,40 @@ def _eligible_explicit_target(row: dict[str, Any], request: _ExplicitTypeRequest
     )
 
 
-def _eligible_explicit_families(
-    rows: Sequence[dict[str, Any]],
-    request: _ExplicitTypeRequest,
-) -> tuple[set[str], set[str]]:
-    eligible_ids: set[str] = set()
-    families: set[str] = set()
-    for row in rows:
-        if not _eligible_explicit_target(row, request):
-            continue
-        artifact_id = str(row.get("id") or "")
-        eligible_ids.add(artifact_id)
-        families.add(_support_parent(row) or artifact_id)
-    return eligible_ids, families
-
-
-def _ordered_candidates(
-    candidates: Sequence[_Candidate],
-    requested_types: set[str],
-    specific_terms: Sequence[str],
-) -> list[_Candidate]:
-    selected = _select_candidates(candidates)
-    if requested_types:
-        selected.sort(
-            key=lambda candidate: _operational_tier(
-                candidate,
-                requested_types,
-                specific_terms,
-            )
-        )
-    return selected
-
-
-def _promote_explicit_target(
-    candidates: Sequence[_Candidate],
-    baseline: Sequence[_Candidate],
-    eligible_ids: set[str],
-) -> list[_Candidate]:
-    target = next(
-        (
-            candidate
-            for candidate in candidates
-            if str(candidate.row.get("id") or "") in eligible_ids
-        ),
-        None,
-    )
-    if target is None:
-        return list(baseline)
-    target_id = str(target.row.get("id") or "")
-    parent_id = _support_parent(target.row)
-    if parent_id is None:
-        return [
-            target,
-            *(candidate for candidate in baseline if str(candidate.row.get("id") or "") != target_id),
-        ]
-    owner = next(
-        (
-            candidate
-            for candidate in candidates
-            if str(candidate.row.get("id") or "") == parent_id
-        ),
-        None,
-    )
-    if owner is None:
-        return list(baseline)
-    remaining = [
-        candidate
-        for candidate in baseline
-        if str(candidate.row.get("id") or "") != parent_id
-        and _support_parent(candidate.row) != parent_id
-    ]
-    return [owner, target, *remaining]
-
-
-def _finalize_candidates(
-    candidates: Sequence[_Candidate],
-    requested_types: set[str],
-    specific_terms: Sequence[str],
-    output_limit: int,
-) -> list[dict[str, Any]]:
-    selected = _ordered_candidates(candidates, requested_types, specific_terms)
-    return [candidate.row for candidate in selected[:output_limit]]
-
-
-def _decode_candidates(
-    rows: Sequence[sqlite3.Row],
-    *,
-    source_tier: int,
-    strict: bool,
-    excluded_ids: set[str] | None = None,
-) -> list[_Candidate]:
-    excluded = excluded_ids or set()
-    output: list[_Candidate] = []
-    seen: set[str] = set()
-    for row in rows:
-        decoded = decode_artifact_row(row)
-        artifact_id = str(decoded.get("id") or "")
-        if artifact_id in excluded or artifact_id in seen:
-            continue
-        seen.add(artifact_id)
-        output.append(_Candidate(decoded, source_tier=source_tier, strict=strict))
-    return output
-
-
-def _collect_search_candidates(
-    connection: sqlite3.Connection,
-    *,
-    strict_match: str,
-    fallback_match: str,
-    type_filter: str,
-    candidate_limit: int,
-    exact_query: bool,
-    quoted_only: bool,
-    lift_parents: bool,
+def _relevance_score(
+    row: dict[str, Any],
     terms: Sequence[str],
     requested: set[str],
-    specific_terms: Sequence[str],
-    output_limit: int,
-    preserve_support_candidates: bool,
-    force_fallback: bool,
-) -> list[_Candidate]:
-    strict = _rank_group(
-        connection,
-        _decode_candidates(
-            _query_fts_rows(connection, strict_match, candidate_limit, type_filter),
-            source_tier=0 if exact_query else 1,
-            strict=True,
-        ),
-        terms,
-        requested,
-        specific_terms,
-        lift_parents=lift_parents,
-        enforce_support_diversity=not preserve_support_candidates,
+    explicit_request: _ExplicitTypeRequest | None,
+    lexical_max: float,
+    entity_terms: set[str],
+) -> float:
+    """Score each field once; lane and artifact type are not ordering tiers."""
+    fields = (
+        f"{row.get('id', '')} {row.get('title', '')}",
+        " ".join(row.get("triggers") or []),
+        str(row.get("summary") or ""),
+        str(row.get("path") or ""),
     )
-    if quoted_only:
-        return strict
-
-    strict_ids = {str(candidate.row.get("id") or "") for candidate in strict}
-    identity: list[_Candidate] = []
-    if not requested:
-        identity_candidates = _decode_candidates(
-            _query_identity_rows(connection, terms, candidate_limit, type_filter),
-            source_tier=1 if exact_query else 0,
-            strict=False,
-            excluded_ids=strict_ids,
-        )
-        identity = _rank_group(
-            connection,
-            [
-                candidate
-                for candidate in identity_candidates
-                if _identity_match_tier(candidate.row, terms) < 3
-            ],
-            terms,
-            requested,
-            specific_terms,
-            lift_parents=lift_parents,
-            enforce_support_diversity=not preserve_support_candidates,
-        )
-    identity_ids = {str(candidate.row.get("id") or "") for candidate in identity}
-    prioritized = [*strict, *identity] if exact_query else [*identity, *strict]
-    if not force_fallback and len(strict) >= output_limit and not requested:
-        return prioritized
-
-    fallback_rows: list[sqlite3.Row] = []
-    if fallback_match != strict_match:
-        fallback_rows.extend(
-            _query_fts_rows(connection, fallback_match, candidate_limit, type_filter)
-        )
-    if not identity:
-        fallback_rows.extend(
-            _query_metadata_rows(connection, terms, candidate_limit, type_filter)
-        )
-    fallback = _rank_group(
-        connection,
-        _decode_candidates(
-            fallback_rows,
-            source_tier=2,
-            strict=False,
-            excluded_ids=strict_ids | identity_ids,
-        ),
-        terms,
-        requested,
-        specific_terms,
-        lift_parents=lift_parents,
-        enforce_support_diversity=not preserve_support_candidates,
-    )
-    return [*prioritized, *fallback]
+    tokens = [set(_query_terms(field, drop_stopwords=False)) for field in fields]
+    hits = [_token_hits(field, terms) for field in tokens]
+    width = max(len(terms), 1)
+    score = sum(weight * hit / width for weight, hit in zip((8, 3, 2, 1), hits))
+    lexical = max(0.0, -float(row.get("rank") or 0))
+    score += 10 * lexical / lexical_max if lexical_max else 0
+    if terms and hits[0] == len(terms):
+        score += 3 + 3 * width / max(len(tokens[0]), 1)
+    if entity_terms:
+        score += 6 * _token_hits(tokens[0], sorted(entity_terms)) / len(entity_terms)
+    all_tokens = set().union(*tokens)
+    coverage = _token_hits(all_tokens, terms) / width
+    score += 8 * coverage * coverage
+    if terms and coverage == 1:
+        if row.get("type") in requested:
+            score += 10
+    if explicit_request and _eligible_explicit_target(row, explicit_request):
+        score += 12.5
+    return score
 
 
 def search_index(
@@ -1669,97 +1252,66 @@ def search_index(
     artifact_type: str | None = None,
 ) -> list[dict[str, Any]]:
     output_limit = max(0, int(limit))
-    if output_limit == 0:
+    strict_match = _fts_query(query)
+    if not output_limit or not strict_match:
         return []
     terms = _query_terms(query)
-    strict_match = _fts_query(query)
-    if not strict_match:
-        return []
-    fallback_match = _fts_query(query, operator="OR")
     type_filter = str(artifact_type or "").strip()
-    exact_query = _has_quoted_phrase(query)
-    quoted_only = _is_quoted_only_query(query)
-    lift_parents = not exact_query and not type_filter
-    requested = set() if exact_query else _requested_operational_types(terms)
-    specific_terms = [term for term in _high_signal_terms(terms) if term not in OPERATIONAL_INTENT_TERMS]
-    explicit_request = _explicit_type_request(
-        query,
-        exact_query=exact_query,
-        type_filter=type_filter,
-    )
-
-    baseline_candidate_limit = max(output_limit * 20, 100)
+    quoted = _has_quoted_phrase(query)
+    candidate_limit = 400
     connection = connect_readonly(db_path)
     try:
         connection.execute("BEGIN")
-        baseline_candidates = _collect_search_candidates(
-            connection,
-            strict_match=strict_match,
-            fallback_match=fallback_match,
-            type_filter=type_filter,
-            candidate_limit=baseline_candidate_limit,
-            exact_query=exact_query,
-            quoted_only=quoted_only,
-            lift_parents=lift_parents,
-            terms=terms,
-            requested=requested,
-            specific_terms=specific_terms,
-            output_limit=output_limit,
-            preserve_support_candidates=False,
-            force_fallback=False,
-        )
-        if explicit_request is None:
-            return _finalize_candidates(
-                baseline_candidates,
-                requested,
-                specific_terms,
-                output_limit,
-            )
-
-        baseline = _ordered_candidates(
-            baseline_candidates,
-            requested,
-            specific_terms,
-        )
-        explicit_rows = [
-            decode_artifact_row(row)
-            for row in _query_artifacts_by_type(
-                connection,
-                sorted(explicit_request.artifact_types),
-            )
-        ]
-        eligible_ids, families = _eligible_explicit_families(
-            explicit_rows,
-            explicit_request,
-        )
-        if len(families) != 1:
-            return [candidate.row for candidate in baseline[:output_limit]]
-
-        artifact_count = int(
-            connection.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
-        )
-        promotion_candidates = _collect_search_candidates(
-            connection,
-            strict_match=strict_match,
-            fallback_match=fallback_match,
-            type_filter=type_filter,
-            candidate_limit=max(artifact_count, 1),
-            exact_query=exact_query,
-            quoted_only=quoted_only,
-            lift_parents=lift_parents,
-            terms=terms,
-            requested=requested,
-            specific_terms=specific_terms,
-            output_limit=output_limit,
-            preserve_support_candidates=True,
-            force_fallback=True,
-        )
-        promoted = _promote_explicit_target(
-            promotion_candidates,
-            baseline,
-            eligible_ids,
-        )
-        return [candidate.row for candidate in promoted[:output_limit]]
+        exact = connection.execute("SELECT * FROM artifacts WHERE id=?", (query.strip(),)).fetchone()
+        if exact is not None:
+            return [decode_artifact_row(exact)] if not type_filter or exact["type"] == type_filter else []
+        strict = _query_fts_rows(connection, strict_match, candidate_limit, type_filter)
+        strict_ids = {row["id"] for row in strict}
+        rows = list(strict)
+        # Quoted phrases keep their legacy strict-first/mixed fallback semantics.
+        # All unquoted queries collect relaxed evidence even when strict is full.
+        if not _is_quoted_only_query(query) and (not quoted or len(strict) < output_limit):
+            relaxed = _fts_query(query, operator="OR")
+            if relaxed != strict_match:
+                rows.extend(_query_fts_rows(connection, relaxed, candidate_limit, type_filter))
+            if not quoted:
+                rows.extend(_query_identity_rows(connection, terms, candidate_limit, type_filter))
+        candidates: dict[str, dict[str, Any]] = {}
+        for raw in rows:
+            row = decode_artifact_row(raw)
+            previous = candidates.get(row["id"])
+            # OR scores are comparable across lanes; identity-only rows retain zero.
+            if previous is None or float(row.get("rank") or 0) < float(previous.get("rank") or 0):
+                candidates[row["id"]] = row
+        explicit_request = _explicit_type_request(query, exact_query=quoted, type_filter=artifact_type or "")
+        requested = _requested_operational_types(terms) if not quoted else set()
+        specific = [t for t in terms if t not in {
+            "and", "are", "for", "from", "into", "the", "this", "that", "with", "using",
+            "script", "cron", "job", "wrapper",
+        } and t not in EXPLICIT_ARTIFACT_TYPE_ALIASES]
+        lexical_max = max((-float(row.get("rank") or 0) for row in candidates.values()), default=0.0)
+        labels = {label for row in candidates.values() for label in row.get("entities") or []}
+        entity_terms = set()
+        for label in labels:
+            label_terms = _query_terms(label, drop_stopwords=False)
+            if label_terms and set(label_terms) <= set(terms):
+                entity_terms.update(label_terms)
+        scored = [(row, _relevance_score(row, specific, requested, explicit_request, lexical_max, entity_terms))
+                  for row in candidates.values()]
+        selected: list[dict[str, Any]] = []
+        families: dict[str, int] = {}
+        while scored and len(selected) < output_limit:
+            best = min(range(len(scored)), key=lambda i: (
+                0 if not quoted or scored[i][0]["id"] in strict_ids else 1,
+                -scored[i][1] + 0.5 * families.get(_support_parent(scored[i][0]) or "", 0),
+                str(scored[i][0]["id"]),
+            ))
+            row, _score = scored.pop(best)
+            selected.append(row)
+            parent = _support_parent(row)
+            if parent:
+                families[parent] = families.get(parent, 0) + 1
+        return selected
     finally:
         if connection.in_transaction:
             connection.rollback()
