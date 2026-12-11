@@ -14,7 +14,7 @@ from typing import Any, Sequence
 
 from . import __version__, index, okf
 from .artifacts import Artifact, Edge
-from .config import Config, IndexSettings, resolve_config
+from .config import Config, IndexSettings, profiles_sharing_state, resolve_config
 from .routing import ROUTING_TRACE_METADATA_KEY, SearchRoutingTrace
 from .service import LocalKnowledgeService
 
@@ -811,6 +811,18 @@ def _doctor_payload(
     check("hermes_home_exists", cfg.hermes_home.exists(), str(cfg.hermes_home), fatal=True)
     check("source_root_exists", cfg.source_root.exists(), str(cfg.source_root), fatal=True)
     check("state_dir_parent_exists", cfg.state_dir.parent.exists(), str(cfg.state_dir.parent), fatal=False)
+    shared_with = profiles_sharing_state(cfg, hermes_home=args.hermes_home)
+    check(
+        "state_dir_profile_isolation",
+        not shared_with,
+        "No matching state directory found in other profile configs" if not shared_with else (
+            f"The same state directory resolves for profiles: {', '.join(shared_with)}. "
+            "They can overwrite each other's index and share feedback and tool-note queues. "
+            "Keep source_root shared if needed, but remove shared state_dir/index_dir or "
+            "hermes_home settings and any LOCAL_KNOWLEDGE_STATE_DIR override to use per-profile state. "
+            "Back up existing state before changing paths."
+        ),
+    )
     check("index_exists", db_path.exists(), str(db_path), fatal=False)
 
     bundled_router_skill = _bundled_router_skill_path()

@@ -5,6 +5,7 @@ import os
 import argparse
 from pathlib import Path
 
+import hermes_constants  # type: ignore[import-untyped]
 import pytest
 
 from hermes_local_knowledge import cli as lci_cli
@@ -30,6 +31,122 @@ def doctor_checks(payload: dict[str, object]) -> dict[str, dict[str, object]]:
         assert isinstance(check, dict)
         result[str(check["name"])] = check
     return result
+
+
+@pytest.mark.parametrize("selected", ["default", "clone"])
+def test_doctor_warns_when_cloned_profiles_share_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], selected: str,
+) -> None:
+    monkeypatch.delenv("LOCAL_KNOWLEDGE_STATE_DIR", raising=False)
+    base = tmp_path / ".hermes"
+    clone = base / "profiles" / "clone"
+    clone.mkdir(parents=True)
+    shared_state = tmp_path / "shared-state"
+    (base / "config.yaml").write_text(f'local_knowledge:\n  state_dir: "{shared_state.as_posix()}"\n')
+    (clone / "config.yaml").write_text(f'local_knowledge:\n  index_dir: "{shared_state.as_posix()}"\n')
+    home = base if selected == "default" else clone
+    peer = "clone" if selected == "default" else "default"
+
+    assert lci_cli.main(["doctor", "--hermes-home", str(home), "--json"]) == 0
+    payload = stdout_json(capsys)
+    assert payload["success"] is True
+    assert payload["state_dir"] == str(shared_state)
+    collision = doctor_checks(payload)["state_dir_profile_isolation"]
+    assert collision["ok"] is False and collision["fatal"] is False
+    detail = str(collision["detail"])
+    assert f"profiles: {peer}." in detail and "index" in detail and "feedback" in detail
+    assert "state_dir" in detail
+    assert payload["rebuilt"] is False
+    assert not (shared_state / "index.sqlite").exists()
+
+
+def test_doctor_allows_shared_source_with_default_state_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("LOCAL_KNOWLEDGE_STATE_DIR", raising=False)
+    base = tmp_path / ".hermes"
+    clone = base / "profiles" / "clone"
+    clone.mkdir(parents=True)
+    config = f'local_knowledge:\n  source_root: "{tmp_path.as_posix()}"\n'
+    (base / "config.yaml").write_text(config)
+    (clone / "config.yaml").write_text(config)
+
+    for home in (base, clone):
+        assert lci_cli.main(["doctor", "--hermes-home", str(home), "--json"]) == 0
+        payload = stdout_json(capsys)
+        assert payload["state_dir"] == str(home / "local_knowledge")
+        assert payload["state_dir_source"] == "default"
+        assert doctor_checks(payload)["state_dir_profile_isolation"]["ok"] is True
+
+
+def test_doctor_warns_about_process_wide_state_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    base = tmp_path / ".hermes"
+    clone = base / "profiles" / "clone"
+    clone.mkdir(parents=True)
+    (base / "config.yaml").write_text("{}\n")
+    (clone / "config.yaml").write_text("{}\n")
+    monkeypatch.setenv("LOCAL_KNOWLEDGE_STATE_DIR", str(tmp_path / "process-state"))
+
+    assert lci_cli.main(["doctor", "--hermes-home", str(clone), "--json"]) == 0
+    payload = stdout_json(capsys)
+    assert payload["state_dir_source"] == "env"
+    collision = doctor_checks(payload)["state_dir_profile_isolation"]
+    assert collision["ok"] is False and collision["fatal"] is False
+    assert "LOCAL_KNOWLEDGE_STATE_DIR" in str(collision["detail"])
+
+
+@pytest.mark.parametrize("setting", ['index_dir: "${LK_TEST_STATE}"', 'hermes_home: "${LK_TEST_STATE}"'])
+def test_doctor_matches_resolved_paths_in_peer_configs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], setting: str,
+) -> None:
+    base = tmp_path / ".hermes"
+    clone = base / "profiles" / "clone"
+    clone.mkdir(parents=True)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.delenv("LOCAL_KNOWLEDGE_STATE_DIR", raising=False)
+    monkeypatch.setenv("LK_TEST_STATE", str(shared))
+    (base / "config.yaml").write_text(f"local_knowledge:\n  {setting}\n", encoding="utf-8")
+    # One literal and one reference prove this is a comparison of effective paths, not raw strings.
+    clone_setting = setting.replace("${LK_TEST_STATE}", shared.as_posix())
+    (clone / "config.yaml").write_text(f"local_knowledge:\n  {clone_setting}\n", encoding="utf-8")
+
+    token = hermes_constants.set_hermes_home_override(clone)
+    try:
+        assert lci_cli.main(["doctor", "--json"]) == 0
+    finally:
+        hermes_constants.reset_hermes_home_override(token)
+    payload = stdout_json(capsys)
+    expected = shared / "local_knowledge" if setting.startswith("hermes_home:") else shared
+    assert payload["state_dir"] == str(expected)
+    collision = doctor_checks(payload)["state_dir_profile_isolation"]
+    assert collision["ok"] is False and collision["fatal"] is False
+    assert "profiles: default." in str(collision["detail"])
+
+
+def test_doctor_detects_shared_state_in_anchored_yaml_in_both_directions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    base = tmp_path / ".hermes"
+    clone = base / "profiles" / "clone"
+    clone.mkdir(parents=True)
+    monkeypatch.delenv("LOCAL_KNOWLEDGE_STATE_DIR", raising=False)
+    shared = (tmp_path / "state").as_posix()
+    (base / "config.yaml").write_text(
+        f'local_knowledge: &settings\n  index_dir: "{shared}"\n', encoding="utf-8",
+    )
+    (clone / "config.yaml").write_text(
+        f'settings: &base\n  state_dir: "{shared}"\nlocal_knowledge:\n  <<: *base\n', encoding="utf-8",
+    )
+    for home, peer in ((base, "clone"), (clone, "default")):
+        assert lci_cli.main(["doctor", "--hermes-home", str(home), "--json"]) == 0
+        payload = stdout_json(capsys)
+        assert payload["state_dir"] == str(tmp_path / "state")
+        collision = doctor_checks(payload)["state_dir_profile_isolation"]
+        assert collision["ok"] is False and collision["fatal"] is False
+        assert f"profiles: {peer}." in str(collision["detail"])
 
 
 def test_install_router_skill_creates_normal_skill(tmp_path: Path, capsys) -> None:  # type: ignore[no-untyped-def]

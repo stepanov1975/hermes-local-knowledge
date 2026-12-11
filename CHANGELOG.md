@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.8] - 2026-12-11
+
+### Fixed
+
+- Stop recommending an absolute state path during setup so cloned agents can share the source tree while building independent indexes automatically.
+- Warn in `doctor` when other profile configs resolve to the same writable state directory. Existing overrides and data are not changed.
+
+[0.5.8]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.5.7...v0.5.8
+
 ## [0.5.7] - 2026-12-09
 
 ### Fixed

@@ -8,6 +8,7 @@ import re
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -345,12 +346,40 @@ def _parse_local_section(text: str) -> dict[str, Any]:
     return section
 
 
+def _saved_section(text: str) -> dict[str, Any]:
+    # Reuse the host parser when available, without the host loader's config
+    # backups or profile state. A standalone installation needs no YAML dependency.
+    for module in ("hermes_yaml", "yaml"):
+        try:
+            yaml = import_module(module)
+        except ImportError:
+            continue
+        try:
+            document = yaml.safe_load(text)
+        except yaml.YAMLError:
+            return {}
+        section = document.get(_CONFIG_SECTION) if isinstance(document, Mapping) else None
+        return dict(section) if isinstance(section, Mapping) else {}
+    return _parse_local_section(text)
+
+
 def _section_from_file(hermes_home: Path) -> dict[str, Any]:
     try:
         text = (hermes_home / "config.yaml").read_text(encoding="utf-8")
-        return _parse_local_section(text)
+        section = _saved_section(text)
     except (OSError, UnicodeError, ValueError):
         return {}
+    # The host expands path refs on normal loads. Match that for saved configs
+    # using only the current environment, without loading another profile's .env.
+    for key in ("hermes_home", "source_root", "root", "state_dir", "index_dir", "router_skill_path"):
+        value = section.get(key)
+        if isinstance(value, str):
+            section[key] = re.sub(
+                r"\$\{\s*(?:env:\s*)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\}",
+                lambda match: os.environ.get(match[1], match[0]),
+                value,
+            )
+    return section
 
 
 def _load_section(hermes_home: Path, *, explicit_home: bool) -> dict[str, Any]:
@@ -482,6 +511,42 @@ def _warnings(source_root_source: str, hermes_home: Path) -> tuple[str, ...]:
     )
 
 
+def _state_dir(section: Mapping[str, Any], data_home: Path) -> tuple[Path, str]:
+    env = os.environ.get(_STATE_ENV)
+    configured = _first_value(section, "state_dir", "index_dir")
+    default = data_home / "local_knowledge"
+    if _present(env):
+        return _resolve_path(env, default), "env"
+    if _present(configured):
+        return _resolve_path(configured, default), "config"
+    return default.resolve(), "default"
+
+
+def profiles_sharing_state(cfg: Config, *, hermes_home: Path | str | None = None) -> list[str]:
+    """Compare saved configs under the selected profile's root, not its data home."""
+    home = _base_hermes_home(hermes_home)
+    profiles_dir = home.parent if home.parent.name == "profiles" else home / "profiles"
+    try:
+        peer_homes = [profiles_dir.parent, *sorted(profiles_dir.iterdir())]
+    except OSError:
+        peer_homes = [profiles_dir.parent]
+    matches = []
+    for peer in peer_homes:
+        label = "default" if peer == profiles_dir.parent else peer.name
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", label):
+            continue
+        try:
+            if peer.resolve() == home or not (peer / "config.yaml").is_file():
+                continue
+            section = _section_from_file(peer)
+            data_home = _resolve_path(_first_value(section, "hermes_home"), peer)
+            if _state_dir(section, data_home)[0] == cfg.state_dir:
+                matches.append(label)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return matches
+
+
 def resolve_config(hermes_home: Path | str | None = None) -> Config:
     """Resolve local-knowledge settings from one Hermes profile and the environment."""
 
@@ -512,18 +577,7 @@ def resolve_config(hermes_home: Path | str | None = None) -> Config:
         source_root_source = "default"
     source_root = _resolve_path(configured_root, resolved_hermes_home)
 
-    env_state_dir = os.environ.get(_STATE_ENV)
-    config_state_dir = _first_value(section, "state_dir", "index_dir")
-    if _present(env_state_dir):
-        configured_state_dir = env_state_dir
-        state_dir_source = "env"
-    elif _present(config_state_dir):
-        configured_state_dir = config_state_dir
-        state_dir_source = "config"
-    else:
-        configured_state_dir = None
-        state_dir_source = "default"
-    state_dir = _resolve_path(configured_state_dir, resolved_hermes_home / "local_knowledge")
+    state_dir, state_dir_source = _state_dir(section, resolved_hermes_home)
 
     configured_router_skill_path = _first_value(section, "router_skill_path")
     router_skill_path_source = "config" if _present(configured_router_skill_path) else "default"

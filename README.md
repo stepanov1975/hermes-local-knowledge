@@ -140,7 +140,6 @@ Put non-secret settings in `$HERMES_HOME/config.yaml`:
 ```yaml
 local_knowledge:
   source_root: ~/repos/local-operations
-  state_dir: ~/.hermes/local_knowledge
   # Optional: use a deployed custom proactive skill instead of the bundled copy.
   # router_skill_path: skills/note-taking/local-knowledge-router/SKILL.md
   custom_skill_dirs: [custom_skills]
@@ -185,7 +184,13 @@ Canonical settings, aliases, and defaults:
 
 All nested `okf` keys also accept their flat `okf_*` form. YAML lists are preferred in `config.yaml`; comma-separated or bracket-list strings written by `hermes config set` are normalized.
 
-Each invocation follows Hermes' context-local active profile, including hosts that keep multiple profile managers in one process. By default, each profile therefore uses its own config, runtime artifacts, index, telemetry, and learned feedback under `$HERMES_HOME/local_knowledge`. A shared `source_root` is safe when profiles should search the same curated tree, but keep `state_dir` profile-specific unless combined telemetry and feedback are explicitly intended. Process-level `LOCAL_KNOWLEDGE_ROOT` and `LOCAL_KNOWLEDGE_STATE_DIR` overrides still apply to every profile in that process.
+### Multiple agents
+
+Set `source_root` to share a curated source tree, and leave `state_dir` and `hermes_home` unset. Each profile uses its own runtime artifacts and builds its own index under its active `$HERMES_HOME/local_knowledge` on first lookup. Usage, feedback, and generated tool notes stay separate, even when one gateway serves multiple profiles.
+
+On Hermes versions that copy installed plugins on a config clone, use **Clone from agent** or `hermes profile create <name> --clone` to inherit the plugin and `source_root` without copying generated state. An agent created from scratch must have the plugin installed and enabled in its profile; installing the directory plugin in one profile does not install it in every new profile.
+
+Only set `state_dir` for a profile-specific placement override. Cloning copies explicit paths, including the `index_dir` alias. A process-wide `LOCAL_KNOWLEDGE_STATE_DIR` can also point multiple profiles at one directory. Sharing writable state can replace one profile's cron, MCP, or skill inventory with another's and mix feedback and tool-note queues. `hermes -p <name> local-knowledge doctor` checks for matching paths in saved profile configs under the same Hermes root, using the current process environment (it does not load other profiles' `.env` files). The check is advisory: it does not change config or move data. Back up existing state before removing an old override if you want to retain it.
 
 When `source_root` is omitted, runtime skills, cron jobs, and MCP configuration are still indexed from `$HERMES_HOME`, but arbitrary root-level Markdown is not included by default. Generated state belongs outside a source repository and must not be committed.
 
