@@ -147,6 +147,50 @@ def test_legacy_report_does_not_migrate_and_write_adds_column(cfg: Config) -> No
     assert shadow.report(cfg)["diagnostics"]["available"] == 1
 
 
+@pytest.mark.parametrize("malformed", [
+    {"actions": []},
+    {"actions": None},
+    {"actions": {"investigator:read": "two"}},
+    {"actions": {"investigator:read": None}},
+    {"attempts": {}},
+    {"attempts": None},
+    {"attempts": "invalid"},
+    {"attempts": [{"reason": "missing_source"}, None]},
+    {"attempts": [{"reason": "missing_source"}, "invalid"]},
+    {"attempts": [{"reason": []}]},
+    {"eligibility": []},
+    {"abstention_category": []},
+    "{invalid JSON",
+    "[]",
+    '{"version": 2}',
+])
+def test_report_skips_malformed_diagnostics_per_row(cfg: Config, malformed: Any) -> None:
+    valid = {"version": 1, "eligibility": "eligible",
+             "actions": {"investigator:unresolved": 2, "investigator:read": 3},
+             "abstention_category": "baseline_coverage", "attempts_truncated": True,
+             "attempts": [{"reason": "missing_source"}]}
+    invalid = malformed if isinstance(malformed, str) else json.dumps({**valid, **malformed})
+    for n, receipt in enumerate([json.dumps(valid), invalid, json.dumps(valid)]):
+        event = capture(cfg, user_request=f"Find Quartz procedure {n}.")
+        mutate(cfg, "UPDATE cases SET diagnostics=?,total_calls=2,usage=?,elapsed_seconds=1.5 WHERE id=?",
+               (receipt, json.dumps({"input_tokens": 7}), event["case_id"]))
+    before = rows(cfg)
+    report = shadow.report(cfg)
+    assert "error" not in report
+    assert report["diagnostics"] == {
+        "available": 2, "unavailable": 1, "eligibility": {"eligible": 2},
+        "actions": {"investigator:unresolved": 4, "investigator:read": 6},
+        "abstention_categories": {"baseline_coverage": 2},
+        "truncated_cases": 2, "refusals_retained": {"missing_source": 2},
+    }
+    assert report["cases"] == {"pending": 3}
+    assert report["model_calls"] == 6
+    assert report["usage"] == {"input_tokens": 21}
+    assert report["elapsed_seconds"] == 4.5
+    assert report["ready"] == 0
+    assert rows(cfg) == before  # Reporting never repairs or migrates stored receipts.
+
+
 def test_lease_loss_cannot_publish_diagnostics(cfg: Config) -> None:
     class Steals:
         def complete_structured(self, **kwargs: Any) -> Any:

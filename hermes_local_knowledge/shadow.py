@@ -304,27 +304,42 @@ def report(cfg: Config) -> dict[str, Any]:
             columns = {item[1] for item in conn.execute("PRAGMA table_info(cases)")}
             selection = "diagnostics" if "diagnostics" in columns else "'{}'"
             for item in conn.execute(f"SELECT {selection} FROM cases LIMIT 500"):
-                receipt = json.loads(item[0])
+                try:
+                    receipt = json.loads(item[0])
+                except ValueError:
+                    diagnostics["unavailable"] += 1
+                    continue
                 if not isinstance(receipt, dict) or receipt.get("version") != 1:
                     diagnostics["unavailable"] += 1
                     continue
-                diagnostics["available"] += 1
+                actions = receipt.get("actions", {})
+                attempts = receipt.get("attempts", [])
                 eligibility = receipt.get("eligibility", "not_checked")
+                category = receipt.get("abstention_category", "unspecified")
+                # Validate before adding anything: malformed receipts are unavailable as a whole.
+                if (not isinstance(actions, dict)
+                        or any(type(value) is not int for value in actions.values())
+                        or not isinstance(attempts, list)
+                        or any(not isinstance(attempt, dict)
+                               or not isinstance(attempt.get("reason", ""), str) for attempt in attempts)
+                        or not isinstance(eligibility, str) or not isinstance(category, str)):
+                    diagnostics["unavailable"] += 1
+                    continue
+                diagnostics["available"] += 1
                 if eligibility in {"eligible", "ineligible", "not_checked"}:
                     counts = diagnostics["eligibility"]
                     counts[eligibility] = counts.get(eligibility, 0) + 1
-                for key, value in receipt.get("actions", {}).items():
+                for key, value in actions.items():
                     # Fixed structural keys only; never project arbitrary stored prose.
                     if re.fullmatch(r"(investigator|applicability|verifier):(search|read|propose|unresolved|applicable|verified|invalid)", key):
                         counts = diagnostics["actions"]
                         counts[key] = counts.get(key, 0) + value
-                if receipt.get("actions", {}).get("investigator:unresolved"):
-                    category = receipt.get("abstention_category", "unspecified")
+                if actions.get("investigator:unresolved"):
                     if category in ABSTENTION_CATEGORIES:
                         counts = diagnostics["abstention_categories"]
                         counts[category] = counts.get(category, 0) + 1
                 diagnostics["truncated_cases"] += int(receipt.get("attempts_truncated") is True)
-                for attempt in receipt.get("attempts", [])[:64]:
+                for attempt in attempts[:64]:
                     reason = attempt.get("reason")
                     if reason in REFUSAL_CODES:
                         counts = diagnostics["refusals_retained"]
