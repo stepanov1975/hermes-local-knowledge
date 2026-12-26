@@ -191,8 +191,11 @@ PYTHONDONTWRITEBYTECODE=1 python -S tests/official_observer_smoke.py \
   /path/to/official-hermes /path/to/dependency-site-packages /path/to/private-home
 ```
 
-Use a clean environment without credentials. For Hermes 1.0.0, pin the checkout
-to `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`. Verify the official Git commit and
+Use a clean environment without credentials or inherited `PYTHONPATH`, with
+private `HOME`, `HERMES_HOME`, `HERMES_BASE_HOME`, and `TMPDIR`. Use the default
+in-process plugin mode. For Hermes 1.1.1, pin the checkout to
+`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`; for Hermes 1.0.0, use
+`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`. Verify the official Git commit and
 clean status before and after. The script blocks network and child-process calls,
 uses synthetic provider messages (no inference), exercises direct/deferred calls
 and a six-call direct batch, compares all five IDs, and checks imported module
