@@ -40,7 +40,17 @@ docker run --rm -v "$PWD:/repo" -w /repo \
 
 python -m pip install --requirement requirements-security.txt
 zizmor .github/workflows
-semgrep scan --config p/ci --config p/secrets --error --metrics=off .
+(
+  set -euo pipefail
+  # Run the native engine directly. The Python launcher adds pysemgrep to PATH.
+  core=$(python -I -c 'from importlib.metadata import distribution; print(distribution("semgrep").locate_file("semgrep/bin/semgrep-core"))')
+  export PATH=/usr/bin:/bin
+  if command -v pysemgrep >/dev/null; then
+    echo 'Unexpected Python Semgrep fallback on PATH' >&2
+    exit 1
+  fi
+  exec -a osemgrep "$core" scan --experimental --config p/ci --config p/secrets --error --metrics=off .
+)
 ```
 
 ## Manual GitHub settings
@@ -77,7 +87,7 @@ Recommended settings:
 
 ## Scanner-only audit exceptions
 
-The `Run pip-audit` step excludes exactly **five advisories, still unpatched in
+The `Run pip-audit` step excludes exactly **seven advisories, still unpatched in
 its scanner dependency graph**, only when auditing `requirements-security.txt`.
 These are non-applicability exceptions for the fixed CI invocation, not security
 updates or general approvals of the affected libraries. Every other advisory in
@@ -85,13 +95,10 @@ that manifest, every other `requirements*.txt` manifest (including release
 tools), and the generated project/optional-dependency audit remain strict and
 fail the job on findings. No ambient-environment audit or global ignore applies.
 
-The owning scanner is pinned to [Semgrep 1.184.0](https://pypi.org/pypi/semgrep/1.184.0/json).
-Its published metadata requires `mcp==1.29.0` and the OpenTelemetry API, SDK and
-OTLP-proto-HTTP exporter at `~=1.37.0`; the SDK resolves the API to 1.37.0.
-[Semgrep 1.185.0 metadata](https://pypi.org/pypi/semgrep/1.185.0/json) retains these
-constraints, so simply updating to that version does not fix the findings.
-Forcing incompatible transitive upgrades or installing with `--no-deps` is not a
-supported remediation.
+[Semgrep 1.190.0](https://pypi.org/pypi/semgrep/1.190.0/json) requires
+`mcp==1.29.0` and `wcmatch~=8.3`. Its `opentelemetry-api~=1.45.2` floor fixes
+the tracing advisories; there is no longer a tracing exception. Do not override
+incompatible pins or skip dependency installation.
 
 | Excluded advisory | Affected component and why the CI command does not reach it |
 | --- | --- |
@@ -99,23 +106,24 @@ supported remediation.
 | [CVE-2026-116684](https://github.com/advisories/GHSA-w4fh-qvv9-3v23) | `mcp`: server bearer-token audience validation. The scan does not expose an MCP authentication endpoint. |
 | [CVE-2026-116685](https://github.com/advisories/GHSA-5h93-6whr-6q8j) | `mcp`: HTTP/SSE client redirects carrying custom headers/bodies. The scan does not connect to MCP servers or use the MCP OAuth client. |
 | [CVE-2026-116686](https://github.com/advisories/GHSA-rwrf-2pqf-9j8j) | `mcp`: client tool-result validation fetching server-supplied schema references. The scan does not create an MCP client or call remote MCP tools. |
-| [CVE-2026-114603](https://github.com/advisories/GHSA-xcq7-p3pf-p88h) | `opentelemetry-api`: quadratic inbound `tracestate` parsing. The scan leaves tracing disabled (the CLI default) and does not extract untrusted propagation headers. |
+| [CVE-2026-115563](https://github.com/advisories/GHSA-qx49-fqc8-xw99) | `mcp`: OAuth client credential forwarding. The scan uses no MCP OAuth client. |
+| [CVE-2026-132276](https://github.com/advisories/GHSA-53pm-wgxf-c6qf) | `wcmatch`: multi-star filename matching. Native rule-path filtering does not use Python `globmatch`. |
+| [CVE-2026-141598](https://github.com/advisories/GHSA-5fhc-4v76-7q52) | `wcmatch`: repeated globstar path matching. The native scanner does not use Python `GLOBSTAR`. |
 
-This assessment is limited to
-`semgrep scan --config p/ci --config p/secrets --error --metrics=off .`.
-The registry configuration downloads are not MCP client sessions. Semgrep's MCP
-entry point is separate from this scan command; the presence/import of the SDK
-does not start a server or client. The tracing argument defaults to false;
-`--metrics=off` is not itself the tracing control. Published-wheel inspection and
-an isolated scan probe supported these reachability conclusions. They do not
-establish safety for other Semgrep modes, enabled tracing, a production MCP
-service, or arbitrary use of these packages.
+These exceptions apply only to the Linux scan above. The default CLI can fall
+back to `pysemgrep`, which calls `wcmatch` on repository paths. We select the
+experimental native engine directly from the pinned wheel and fail if `pysemgrep`
+is still available on the restricted PATH. Do not invoke the Python launcher: it
+adds its scripts directory back to PATH. On the pinned build
+an attempted fallback uses `execvp` and fails without that executable. Registry
+downloads are not MCP sessions. Keep both rule packs and `--error`; on upgrades
+verify the native process runs, a fallback fails and findings still fail CI.
 
 The repository maintainers own these exceptions. On each Semgrep update,
 recheck its dependency metadata, resolve the scanner requirements, and audit
 without exclusions. Remove each exception as soon as a compatible scanner
-release resolves a patched dependency (`mcp>=1.30.0` for these four MCP
-advisories; `opentelemetry-api>=1.45.1` for the tracing advisory), or the advisory
+release resolves a patched dependency (`mcp>=1.30.0` for the MCP advisories;
+`wcmatch>=11.2` and `>=13.0.0` for the respective path advisories), or the advisory
 is withdrawn. Reassess before changing the scan invocation, enabling tracing,
 or adding MCP use; if the affected path becomes reachable or uncertain, remove
 the exception and fix the dependency or block the job rather than widening the

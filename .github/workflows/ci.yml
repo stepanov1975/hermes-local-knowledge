@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # The scanner is imported and executed below, so keep its upstream source immutable.
-      HERMES_PLUGIN_SCANNER_REF: 64cc87e6681a3db4e158ed8b999ff77ba0b9d28a
+      HERMES_PLUGIN_SCANNER_REF: 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec # Hermes v1.1.1
 
     steps:
       - name: Check out repository
@@ -30,6 +30,8 @@ jobs:
 
       - name: Check pinned Hermes plugin scanner
         run: |
+          # Stock v1.1.1 imports its YAML backend when loading the scanner.
+          python -m pip install 'ruamel.yaml==0.18.16'
           scanner_root="$RUNNER_TEMP/hermes-agent-scanner"
           git init -q "$scanner_root"
           git -C "$scanner_root" remote add origin https://github.com/NousResearch/hermes-agent.git

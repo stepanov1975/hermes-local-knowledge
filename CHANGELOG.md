@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.9] - 2026-12-25
+
+### Compatibility
+
+- Verify Local Knowledge on stock Hermes Agent 1.1.1 in its default in-process plugin mode and pin the CI install-scanner check to that release. Existing legacy-host behavior is unchanged.
+
+[0.5.9]: https://github.com/stepanov1975/hermes-local-knowledge/compare/v0.5.8...v0.5.9
+
 ## [0.5.8] - 2026-12-11
 
 ### Fixed

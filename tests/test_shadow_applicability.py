@@ -95,6 +95,7 @@ class ScriptedModel:
                            "covered_by": [artifact_id] if artifact_id in route else [],
                            "reason": "Direct host inventory/progress evidence." if artifact_id in desired
                            else "Metadata describes another host or operation, not this lookup."})
+        answer: dict[str, object]
         if stage == "applicability":
             selected = next((c for c in packet["stored_routes"] if c["route_ids"] == desired), None)
             answer = ({"verdict": "unresolved"} if self.reject_reuse or selected is None else
